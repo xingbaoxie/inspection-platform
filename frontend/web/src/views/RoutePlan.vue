@@ -143,9 +143,19 @@
                 :default-route-id="currentRoute.id"
                 :default-route-name="currentRoute.name"
                 :map-id="effectiveMapAssetId"
+                :live-overlay="routeRobotFrame"
                 @change="onEditorChange"
                 @map-files-change="onMapFilesChange"
-              />
+              >
+                <template v-if="can('robot:manage')" #view-controls>
+                  <div class="route-live-controls">
+                    <el-button size="small" :type="liveOverlayEnabled ? 'primary' : 'default'" plain :aria-pressed="liveOverlayEnabled" @click="toggleLiveOverlay">
+                      实时车位与扫描
+                    </el-button>
+                    <span v-if="liveOverlayEnabled && liveOverlayStatus" role="status">{{ liveOverlayStatus }}</span>
+                  </div>
+                </template>
+              </RosMapRouteEditor>
             </div>
 
             <el-collapse v-model="bottomPanels" class="bottom-panels">
@@ -310,6 +320,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import RosMapRouteEditor from '@/components/RosMapRouteEditor.vue'
 import { usePermission } from '@/composables/usePermission'
+import { useRouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import { useRouteStore } from '@/stores/route'
 import type { MapAsset, MapAssetUploadFiles, Route, RouteRevision } from '@/types'
 import type { RouteDeployment } from '@/types/routeDeployment'
@@ -425,6 +436,29 @@ const filteredRoutes = computed(() => {
 const currentRoute = computed<Route | null>(() => routes.value.find((route) => route.id === selectedRouteId.value) ?? null)
 const availableAssets = computed(() => availableMapAssets(mapAssets.value))
 const effectiveMapAssetId = computed(() => selectedMapAssetId.value || draftState.value?.mapAssetId || currentRoute.value?.mapId)
+const liveOverlayEnabled = ref(false)
+const liveOverlayRobotId = computed(() => liveOverlayEnabled.value && can('robot:manage') && currentRoute.value && robotStore.robots.length === 1
+  ? robotStore.robots[0].id
+  : '')
+const liveOverlayMap = computed(() => {
+  const loaded = editorRef.value?.loadedPlatformMap
+  if (!mapSwitching.value && !pendingMapFiles.value && loaded?.id === effectiveMapAssetId.value) return loaded
+})
+const { frame: routeRobotFrame, statusMessage } = useRouteRobotOverlay(liveOverlayRobotId, liveOverlayMap)
+const liveOverlayStatus = computed(() => {
+  if (!liveOverlayRobotId.value) return '等待平台识别联调小车'
+  if (pendingMapFiles.value || !effectiveMapAssetId.value) return '请先关联平台地图资产'
+  if (!liveOverlayMap.value) return '等待路线地图加载并核验'
+  return statusMessage.value
+})
+function toggleLiveOverlay() {
+  liveOverlayEnabled.value = !liveOverlayEnabled.value
+  if (liveOverlayEnabled.value && !robotStore.robots.length) {
+    void robotStore.load().catch(() => ElMessage.error('无法读取联调小车信息'))
+  }
+}
+watch(selectedRouteId, () => { liveOverlayEnabled.value = false }, { flush: 'sync' })
+
 const draftSaveLabel = computed(() => ({ unsaved: '未保存', saving: '保存中', saved: '已保存', failed: '保存失败' })[draftSaveState.value])
 const publishBlockReason = computed(() => routePublishBlockReason(Boolean(currentRoute.value), hasUnsavedChanges.value, draftState.value))
 const canCreateRevision = computed(() => Boolean(can('route:edit') && !publishBlockReason.value))
@@ -1139,7 +1173,10 @@ onMounted(() => {
   void initializeRoutePlan()
 })
 onActivated(startDeploymentPolling)
-onDeactivated(stopDeploymentPolling)
+onDeactivated(() => {
+  stopDeploymentPolling()
+  liveOverlayEnabled.value = false
+})
 onUnmounted(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   stopDeploymentPolling()
@@ -1148,6 +1185,9 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 </script>
 
 <style scoped>
+.route-live-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.route-live-controls span { color: var(--el-text-color-regular); font-size: 12px; }
+
 
 .planning-handoff {
   display: grid;

@@ -1,4 +1,5 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, triggerRef, watch, type Ref } from 'vue'
+import type { RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import type { EditableKeepoutZone, EditorMode, MapAssetIdentity, RouteExecutorDocument, RosMapState } from '@/types/routeExecutor'
 import {
   createDefaultMapState,
@@ -75,6 +76,7 @@ export function useRosMapRouteEditor(
     defaultRouteId?: string
     defaultRouteName?: string
     onChange?: (doc: RouteExecutorDocument) => void
+    liveOverlay?: () => RouteRobotOverlay | undefined
   },
 ) {
   const map = reactive<RosMapState>(createDefaultMapState())
@@ -401,6 +403,28 @@ export function useRosMapRouteEditor(
     }
   }
 
+  function drawLiveOverlay(ctx: CanvasRenderingContext2D, frame: RouteRobotOverlay) {
+    ctx.save()
+    ctx.fillStyle = '#c04b22'
+    for (const [x, y] of frame.scan) {
+      const pixel = mapToPixel(map, x, y)
+      const point = mapPixelToScreen(pixel.x, pixel.y)
+      ctx.fillRect(point.x - 1, point.y - 1, 2, 2)
+    }
+    const { x, y, yaw } = frame.pose
+    const pixel = mapToPixel(map, x, y)
+    const center = mapPixelToScreen(pixel.x, pixel.y)
+    ctx.strokeStyle = '#1768f2'
+    ctx.fillStyle = '#fff'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(center.x, center.y, 10, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.stroke()
+    drawArrowAtMapPixel(ctx, pixel.x, pixel.y, yaw - map.origin[2], '#1768f2')
+    ctx.restore()
+  }
+
   function draw() {
     const canvas = canvasRef.value
     const ctx = getCtx()
@@ -417,6 +441,8 @@ export function useRosMapRouteEditor(
       ctx.imageSmoothingEnabled = false
       ctx.drawImage(mapBitmapCanvas, 0, 0)
       ctx.restore()
+      const frame = options?.liveOverlay?.()
+      if (frame) drawLiveOverlay(ctx, frame)
     }
 
     drawMapOverlays(ctx)
@@ -1047,6 +1073,7 @@ export function useRosMapRouteEditor(
   )
 
   watch([showFootprint, showFootprintPadding], draw)
+  if (options?.liveOverlay) watch(options.liveOverlay, draw)
 
   function onViewportResize() {
     if (map.width && map.height) fitMapToScreen()

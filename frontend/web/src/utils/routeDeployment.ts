@@ -55,7 +55,7 @@ export function visibleDeploymentAudit(deployment: RouteDeployment) {
 export interface NavigationMapStatus {
   mode: string
   ready: boolean
-  navigationMap?: { assetId: string; name: string; pgmSha256: string; gridSha256: string } | null
+  navigationMap?: { assetId: string; name: string; displayName?: string; yamlSha256?: string; pgmSha256: string; gridSha256: string } | null
 }
 
 export function compareLoadedMap(expected: Pick<RouteDeployment, 'mapAssetId' | 'mapImageSha256'>, status: NavigationMapStatus) {

@@ -50,6 +50,7 @@ export interface MapAssetFiles {
   pgmBuffer: ArrayBuffer
   yamlName: string
   pgmName: string
+  yamlSha256?: string
   pgmSha256: string
 }
 

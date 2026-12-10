@@ -37,7 +37,7 @@ async function readMapAssetBundle(form: FormData): Promise<MapAssetFiles> {
   if (!(metadataPart instanceof Blob) || !(yamlPart instanceof Blob) || !(pgmPart instanceof Blob)) {
     throw new Error('地图文件响应不完整')
   }
-  const metadata = JSON.parse(await metadataPart.text()) as Pick<MapAssetFiles, 'yamlName' | 'pgmName' | 'pgmSha256'>
+  const metadata = JSON.parse(await metadataPart.text()) as Pick<MapAssetFiles, 'yamlName' | 'pgmName' | 'yamlSha256' | 'pgmSha256'>
   if (!metadata.yamlName || !metadata.pgmName || !metadata.pgmSha256) throw new Error('地图文件元数据不完整')
   const [yamlText, pgmBuffer] = await Promise.all([yamlPart.text(), pgmPart.arrayBuffer()])
   return { ...metadata, yamlText, pgmBuffer }
@@ -55,6 +55,7 @@ async function loadLegacyMapAssetFiles(mapId: string): Promise<MapAssetFiles> {
     pgmBuffer,
     yamlName: meta.yamlName,
     pgmName: meta.pgmName,
+    yamlSha256: meta.yamlSha256,
     pgmSha256: meta.pgmSha256,
   }
 }

@@ -149,7 +149,7 @@ async function request<T>(path: string, init: RequestInit = {}, retried = false)
 }
 
 export const http = {
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string, init?: Pick<RequestInit, 'signal'>) => request<T>(path, init),
   post: <T>(path: string, body?: unknown, headers?: HeadersInit) =>
     request<T>(path, { method: 'POST', headers, body: body === undefined ? undefined : JSON.stringify(body) }),
   postForm: <T>(path: string, body: FormData) => request<T>(path, { method: 'POST', body }),

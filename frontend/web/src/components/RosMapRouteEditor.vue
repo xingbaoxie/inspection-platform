@@ -24,6 +24,7 @@
           <el-button size="small" plain title="放大" aria-label="放大" @click="zoomIn"><el-icon><ZoomIn /></el-icon></el-button>
           <el-button size="small" plain title="缩小" aria-label="缩小" @click="zoomOut"><el-icon><ZoomOut /></el-icon></el-button>
         </div>
+        <slot name="view-controls" />
         <div class="mode-group">
           <button type="button" :class="{ active: mode === 'select' }" title="选择并拖动对象" @click="activateMode('select')"><el-icon><Mouse /></el-icon><span>选择</span></button>
           <button type="button" :class="{ active: mode === 'start' }" title="设置路线起点" @click="activateMode('start')"><el-icon><Flag /></el-icon><span>起点</span></button>
@@ -57,6 +58,7 @@
       <div class="hud">
         <span>{{ mapInfo }}</span>
         <span>{{ cursorInfo }}</span>
+        <span v-if="visibleLiveOverlay" class="route-live-legend"><i />机器人当前位置 <i v-if="visibleLiveOverlay.scan.length" class="scan-dot" /><template v-if="visibleLiveOverlay.scan.length">雷达扫描点</template></span>
       </div>
     </section>
 
@@ -261,13 +263,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRosMapRouteEditor } from '@/composables/useRosMapRouteEditor'
 import { resourcesApi } from '@/api/resources'
 import { ALARM_SEVERITY_LABELS } from '@/types'
 import type { DetectionTemplate, MapAssetUploadFiles } from '@/types'
 import type { RouteExecutorDocument } from '@/types/routeExecutor'
+import type { RouteOverlayMap, RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import { fetchMapAssetFiles } from '@/utils/mapAsset'
 import { downloadRouteJson } from '@/utils/routeExecutorJson'
 import { rosMapImageFileName } from '@/utils/rosMap'
@@ -278,6 +281,7 @@ const props = defineProps<{
   defaultRouteName?: string
   mapId?: string | null
   embedded?: boolean
+  liveOverlay?: RouteRobotOverlay
 }>()
 
 const emit = defineEmits<{
@@ -297,12 +301,17 @@ const history = ref<string[]>([])
 const historyIndex = ref(-1)
 const replayingHistory = ref(false)
 let mapLoadVersion = 0
+const loadedPlatformMap = shallowRef<RouteOverlayMap>()
+const visibleLiveOverlay = computed(() => {
+  if (loadedPlatformMap.value?.id && loadedPlatformMap.value.id === props.mapId) return props.liveOverlay
+})
 
 const editor = useRosMapRouteEditor(canvasRef, wrapRef, {
   initialJson: () => props.initialJson,
   defaultRouteId: props.defaultRouteId,
   defaultRouteName: props.defaultRouteName,
   onChange: handleEditorChange,
+  liveOverlay: () => visibleLiveOverlay.value,
 })
 
 const {
@@ -493,6 +502,7 @@ async function sha256(buffer: ArrayBuffer): Promise<string> {
 
 async function loadPersistedMap(mapId?: string | null) {
   const version = ++mapLoadVersion
+  loadedPlatformMap.value = undefined
   if (!mapId) return
   mapInfo.value = '正在从平台加载地图...'
   try {
@@ -503,6 +513,10 @@ async function loadPersistedMap(mapId?: string | null) {
     applyYamlText(files.yamlText, files.yamlName)
     applyPgmBuffer(files.pgmBuffer, files.pgmName)
     await syncMapIdentity(files.pgmSha256)
+    if (version !== mapLoadVersion) return
+    if (files.yamlSha256) {
+      loadedPlatformMap.value = { id: mapId, name: files.yamlName, yamlSha256: files.yamlSha256, pgmSha256: files.pgmSha256 }
+    }
     yamlSourceFile.value = yamlFile
     pgmSourceFile.value = pgmFile
   } catch (error) {
@@ -517,6 +531,8 @@ async function onMapFilesChange(event: Event) {
   const files = input.files
   if (!files?.length) return
   try {
+    ++mapLoadVersion
+    loadedPlatformMap.value = undefined
     clearRouteAnnotations()
     await handleDroppedFiles(files)
     rememberMapFiles(files)
@@ -534,6 +550,8 @@ async function onPgmChange(event: Event) {
   const file = input.files?.[0]
   if (!file) return
   try {
+    ++mapLoadVersion
+    loadedPlatformMap.value = undefined
     clearRouteAnnotations()
     applyPgmBuffer(await file.arrayBuffer(), file.name)
     rememberMapFiles([file])
@@ -563,7 +581,11 @@ async function onDrop(event: DragEvent) {
       const files = Array.from(event.dataTransfer.files)
       const mapFiles = files.filter((file) => /\.ya?ml$|\.pgm$/i.test(file.name))
       const routeFiles = files.filter((file) => /\.json$/i.test(file.name))
-      if (mapFiles.length) clearRouteAnnotations()
+      if (mapFiles.length) {
+        ++mapLoadVersion
+        loadedPlatformMap.value = undefined
+        clearRouteAnnotations()
+      }
       await handleDroppedFiles(mapFiles)
       rememberMapFiles(mapFiles)
       if (mapFiles.length) await syncMapIdentity()
@@ -618,6 +640,7 @@ watch(() => props.mapId, (mapId) => void loadPersistedMap(mapId), { immediate: t
 watch(() => props.initialJson, (document) => resetHistory(document ?? exportDocument()), { immediate: true })
 
 defineExpose({
+  loadedPlatformMap,
   exportDocument,
   validateForExport,
   downloadJson,
@@ -628,6 +651,10 @@ defineExpose({
 </script>
 
 <style scoped>
+.route-live-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.route-live-legend i { display: inline-block; width: 8px; height: 8px; border: 2px solid #1768f2; border-radius: 50%; }
+.route-live-legend .scan-dot { width: 6px; height: 6px; margin-left: 4px; border: 0; background: #c04b22; }
+
 .ros-route-editor {
   display: grid;
   grid-template-columns: minmax(420px, 1fr) 340px;
