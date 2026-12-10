@@ -12,6 +12,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -22,6 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class RobotPreviewController {
+  private static final Logger log = LoggerFactory.getLogger(RobotPreviewController.class);
+  private final AtomicInteger liveFailures = new AtomicInteger();
   private final ObjectMapper mapper;
   private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
   private final PermissionService permissions;
@@ -46,16 +51,32 @@ public class RobotPreviewController {
     if (!known.isEmpty() && !known.matches("[a-f0-9]{64}")) return ResponseEntity.badRequest().build();
     URI url = URI.create(snapshotUrl).resolve("live?known=" + known);
     var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(3)).GET().build();
+    long started = System.nanoTime();
     try {
       var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
-      if (response.statusCode() == 200)
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(mapper.readTree(response.body())));
+      if (response.statusCode() == 200) {
+        JsonNode data = mapper.readTree(response.body());
+        long elapsed = (System.nanoTime() - started) / 1_000_000;
+        int failures = liveFailures.getAndSet(0);
+        if (failures > 0 || elapsed >= 1000)
+          log.info("robot_live_ok robot={} elapsed_ms={} previous_failures={}", id, elapsed, failures);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(data));
+      }
+      logLiveFailure(started, "HTTP " + response.statusCode());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+      logLiveFailure(started, "interrupted");
     } catch (java.io.IOException e) {
-      // The observer may be restarting.
+      logLiveFailure(started, e.getClass().getSimpleName());
     }
     return ResponseEntity.status(503).build();
+  }
+
+  private void logLiveFailure(long started, String reason) {
+    int count = liveFailures.incrementAndGet();
+    if (count == 1 || count % 10 == 0)
+      log.warn("robot_live_failed robot={} elapsed_ms={} failures={} reason={}", robotId,
+          (System.nanoTime() - started) / 1_000_000, count, reason);
   }
 
   @GetMapping("/api/v1/robots/{id}/preview")

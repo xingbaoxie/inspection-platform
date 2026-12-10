@@ -14,36 +14,43 @@
   <template v-else-if="selectedId">
     <RobotMappingActions ref="actions" v-if="canOperate" :key="selectedId" :robot-id="selectedId" :requested-deployment="typeof route.query.deploymentId === 'string' ? route.query.deploymentId : ''" :requested-map="typeof route.query.mapAssetId === 'string' ? route.query.mapAssetId : ''" />
     <p v-if="!canOperate">当前账号可查看地图，执行作业需要路线编辑权限。</p>
-    <el-descriptions v-if="state" class="localization-state" :column="3" border size="small">
-      <el-descriptions-item label="车端电压">
-        {{ voltageLabel }}
-        <el-tag v-if="lowBattery" type="warning" size="small">低电压，请关机充电</el-tag>
-      </el-descriptions-item>
-      <template v-if="navigationMode">
-        <el-descriptions-item label="地图服务">{{ lifecycleLabel('map_server') }}</el-descriptions-item>
-        <el-descriptions-item label="AMCL 定位">{{ amclLabel }}</el-descriptions-item>
-        <el-descriptions-item label="地图坐标">{{ position ? `x ${position.x.toFixed(2)} m，y ${position.y.toFixed(2)} m` : '等待有效 TF' }}</el-descriptions-item>
-        <el-descriptions-item label="车头朝向">{{ position ? (position.yaw * 180 / Math.PI).toFixed(1) + '°' : '—' }}</el-descriptions-item>
-        <el-descriptions-item label="激光叠加">{{ state.scan.length }} 点</el-descriptions-item>
-      </template>
-    </el-descriptions>
-    <div v-if="snapshot && navigationMode && canOperate" class="pose-tools">
-      <el-button size="small" :type="pickingPose && targetMode === 'pose' ? 'primary' : 'default'" @click="togglePicking('pose')">{{ pickingPose && targetMode === 'pose' ? '取消选取' : '预览初始位姿' }}</el-button>
-      <el-button v-if="actions?.goalEnabled" size="small" :disabled="!poseSession || actions?.busy" @click="togglePicking('goal')">{{ pickingPose && targetMode === 'goal' ? '取消选取目标' : '预览导航目标' }}</el-button>
-      <span role="status">{{ pickHint }}</span>
-      <el-button v-if="posePreview" size="small" type="primary" :disabled="!poseSession || actions?.busy || state?.navigation?.lifecycle.amcl !== 'active'" @click="confirmPose">{{ targetMode === 'goal' ? '确认并开始导航' : '确认初始位姿' }}</el-button>
-      <el-button v-if="posePreview" size="small" text @click="clearPreview">清除预览</el-button>
+    <div class="map-workspace">
+      <section class="map-panel" aria-label="实车地图与位姿">
+        <RosSlamMonitorMap v-if="snapshot" :rotation="rotation" :pick-pose="pickingPose" :pose-preview="posePreview" @pose-picked="onPosePicked" @pick-error="pickHint = $event" :live-snapshot="snapshot" :live-scan="state?.scan" :robot-position="position" />
+        <el-empty v-else :description="unavailable ? '当前机器人实时地图接口不可用' : '等待车端发布地图'" />
+      </section>
+      <aside v-if="state" class="robot-state">
+        <h3>设备状态</h3>
+        <dl>
+          <div><dt>车端电压</dt><dd>{{ voltageLabel }}<el-tag v-if="lowBattery" type="warning" size="small">低电压，请关机充电</el-tag></dd></div>
+          <template v-if="navigationMode">
+            <div><dt>地图服务</dt><dd>{{ lifecycleLabel('map_server') }}</dd></div>
+            <div><dt>AMCL 定位</dt><dd>{{ amclLabel }}</dd></div>
+            <div><dt>地图坐标</dt><dd>{{ position ? `x ${position.x.toFixed(2)} m，y ${position.y.toFixed(2)} m` : '等待有效 TF' }}</dd></div>
+            <div><dt>车头朝向</dt><dd>{{ position ? (position.yaw * 180 / Math.PI).toFixed(1) + '°' : '—' }}</dd></div>
+            <div><dt>激光叠加</dt><dd>{{ state.scan.length }} 点</dd></div>
+          </template>
+        </dl>
+        <div v-if="snapshot && canOperate && !navigationMode" class="pose-tools">
+          <el-button disabled>校正机器人位置</el-button>
+          <span>结束建图并加载地图后，可以校正机器人位置。</span>
+        </div>
+        <div v-else-if="snapshot && navigationMode && canOperate" class="pose-tools">
+          <el-button v-if="!rotation" type="primary" plain :disabled="!!position && !state?.scan.length" @click="startLocalization">{{ pickingPose && targetMode === 'pose' ? '取消选取' : position ? '校正机器人位置' : '设置初始位置' }}</el-button>
+          <span v-if="position && !state?.scan.length && !rotation">等待激光扫描</span>
+          <el-button v-if="actions?.goalEnabled" :disabled="!poseSession || actions?.busy" @click="togglePicking('goal')">{{ pickingPose && targetMode === 'goal' ? '取消选取目标' : '预览导航目标' }}</el-button>
+          <span v-if="pickHint" role="status">{{ pickHint }}</span>
+          <el-button v-if="posePreview" type="primary" :disabled="!poseSession || actions?.busy || state?.navigation?.lifecycle.amcl !== 'active'" @click="confirmPose">{{ targetMode === 'goal' ? '确认并开始导航' : rotation ? '确认朝向' : '确认初始位姿' }}</el-button>
+          <el-button v-if="posePreview" text @click="clearPreview">{{ rotation ? '取消校正' : '清除预览' }}</el-button>
+        </div>
+      </aside>
     </div>
-    <section v-if="snapshot" class="map-panel" aria-label="实车地图与位姿">
-      <RosSlamMonitorMap :pick-pose="pickingPose" :pose-preview="posePreview" @pose-picked="onPosePicked" @pick-error="pickHint = $event" :live-snapshot="snapshot" :live-scan="state?.scan" :robot-position="position" />
-    </section>
-    <el-empty v-else :description="unavailable ? '当前机器人实时地图接口不可用' : '等待车端发布地图'" />
   </template>
   <el-empty v-else description="请选择机器人以查看地图和作业状态" />
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import RobotAssetLibrary from '@/components/RobotAssetLibrary.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -83,8 +90,21 @@ const poseSession = computed(() => actions.value?.poseSession || '')
 const targetMode = ref<'pose' | 'goal'>('pose')
 const pickingPose = ref(false)
 const posePreview = ref<{ x: number; y: number; yaw: number }>()
+const rotation = shallowRef<{ x: number; y: number; yaw: number; scan: [number, number][] }>()
 const pickHint = ref('')
+function startLocalization() {
+  const frame = state.value
+  if (!frame?.pose || (pickingPose.value && targetMode.value === 'pose')) return togglePicking('pose')
+  if (!frame.scan.length) return
+  clearPreview()
+  const { x, y, yaw } = frame.pose
+  rotation.value = { x, y, yaw, scan: frame.scan }
+  posePreview.value = { x, y, yaw }
+  targetMode.value = 'pose'
+  pickHint.value = '请保持小车静止，拖动车头箭头，使激光点与地图墙线对齐'
+}
 function clearPreview() {
+  rotation.value = undefined
   pickingPose.value = false
   posePreview.value = undefined
   pickHint.value = ''
@@ -99,7 +119,7 @@ function togglePicking(mode: 'pose' | 'goal') {
 function onPosePicked(pose: { x: number; y: number; yaw: number }) {
   pickingPose.value = false
   posePreview.value = pose
-  pickHint.value = `${targetMode.value === 'goal' ? '导航目标' : '预览'} · x ${pose.x.toFixed(2)} m，y ${pose.y.toFixed(2)} m，朝向 ${(pose.yaw * 180 / Math.PI).toFixed(1)}°`
+  pickHint.value = `${targetMode.value === 'goal' ? '导航目标' : rotation.value ? '校正预览' : '预览'} · x ${pose.x.toFixed(2)} m，y ${pose.y.toFixed(2)} m，朝向 ${(pose.yaw * 180 / Math.PI).toFixed(1)}°`
 }
 async function confirmPose() {
   const pose = posePreview.value
@@ -108,6 +128,12 @@ async function confirmPose() {
   const submitted = targetMode.value === 'goal' ? await actions.value?.sendGoal(request) : await actions.value?.confirmPose(request)
   if (submitted && pose === posePreview.value) clearPreview()
 }
+watch(() => !!state.value?.pose && !!state.value.scan.length, valid => {
+  if (!valid && rotation.value) {
+    clearPreview()
+    pickHint.value = '车位或激光数据中断，请重新校正'
+  }
+})
 watch([selectedId, activeTab, snapshot, navigationMode, poseSession], () => {
   const hadSelection = pickingPose.value || !!posePreview.value
   clearPreview()
@@ -135,7 +161,71 @@ const voltageLabel = computed(() => {
 </script>
 
 <style scoped>
-.localization-state { margin: 0 0 12px; }
-.pose-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.map-panel { height: clamp(380px, 65vh, 820px); }
+.map-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 22%, 300px);
+  align-items: start;
+  gap: 14px;
+  container-type: inline-size;
+}
+.map-panel, .robot-state {
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  background: white;
+}
+.map-panel {
+  height: clamp(300px, calc(100dvh - 375px), 790px);
+  min-width: 0;
+  overflow: hidden;
+}
+.map-panel:only-child { grid-column: 1 / -1; }
+.map-panel :deep(.ros-monitor-map) { min-height: 0; }
+.map-panel :deep(.map-legend) {
+  width: auto;
+  max-width: calc(100% - 24px);
+  left: 12px;
+  bottom: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 7px 10px;
+}
+.map-panel :deep(.map-legend strong) { margin: 0; }
+.map-panel :deep(.map-scale) { top: 10px; bottom: auto; }
+.robot-state { padding: 16px; min-width: 0; }
+.robot-state h3 { margin: 0 0 8px; font-size: 15px; }
+.robot-state dl { margin: 0; }
+.robot-state dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.robot-state dt { flex: none; color: var(--el-text-color-secondary); }
+.robot-state dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.pose-tools {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--el-border-color-light);
+}
+.pose-tools :deep(.el-button) { margin: 0; }
+.pose-tools span { color: var(--el-text-color-regular); font-size: 13px; line-height: 1.6; }
+@media (max-width: 1450px) {
+  .map-panel { height: clamp(280px, calc(100dvh - 380px), 700px); }
+}
+@media (max-width: 1100px) {
+  .map-panel { height: clamp(260px, calc(100dvh - 405px), 640px); }
+}
+@media (max-width: 800px) {
+  .map-workspace { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 600px) {
+  .map-panel, .robot-state { grid-column: 1 / -1; }
+}
 </style>

@@ -2,7 +2,7 @@
   <div
     ref="wrapRef"
     class="ros-monitor-map"
-    :class="{ dragging: pointerState.active, picking: pickPose, compact }"
+    :class="{ dragging: pointerState.active, picking: pickPose || !!rotation, compact }"
     @wheel.prevent="onWheel"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -22,7 +22,8 @@
     <div v-if="mapReady && !compact" class="map-legend" aria-label="地图图例">
       <strong>图例</strong>
       <span><i class="robot-symbol" />机器人位置及朝向</span>
-      <span v-if="liveSnapshot">橙色点 · 当前激光回波</span>
+      <span v-if="rotation" class="rotation-legend">紫色箭头与点 · 校正预览</span>
+      <span v-else-if="liveSnapshot">橙色点 · 当前激光回波</span>
       <span v-if="!liveSnapshot"><i class="line completed" />已完成路线</span>
       <span v-if="!liveSnapshot"><i class="line active" />正在执行路线</span>
       <span v-if="!liveSnapshot"><i class="line pending" />待执行路线</span>
@@ -30,7 +31,7 @@
       <span v-if="!liveSnapshot"><i class="zone" />禁行区</span>
     </div>
 
-    <div v-if="mapReady && !compact" class="map-scale">{{ pickPose ? '在自由区域按下，沿车头方向拖动' : '滚轮缩放 · 拖拽平移' }}</div>
+    <div v-if="mapReady && !compact" class="map-scale">{{ rotation ? '拖动车头箭头调整朝向' : pickPose ? '在自由区域按下，沿车头方向拖动' : '滚轮缩放 · 拖拽平移' }}</div>
   </div>
 </template>
 
@@ -51,6 +52,7 @@ import {
 import { fetchMapAssetFiles } from '@/utils/mapAsset'
 
 const props = withDefaults(defineProps<{
+  rotation?: MapPose & { scan: [number, number][] }
   liveScan?: [number, number][]
   liveSnapshot?: RouteMapSnapshot
   route?: Route | null
@@ -410,15 +412,26 @@ function render() {
     drawKeepoutZones(ctx, doc)
     drawRoute(ctx, doc)
   }
-  if (props.liveScan?.length) {
-    ctx.fillStyle = '#c04b22'
-    for (const [x, y] of props.liveScan) {
+  const preview = gesture?.pose ?? props.posePreview
+  const rotation = props.rotation
+  const scan = rotation?.scan ?? props.liveScan
+  if (scan?.length) {
+    ctx.save()
+    if (rotation && preview) {
+      const center = mapToPixel(map, rotation.x, rotation.y)
+      ctx.translate(center.x, center.y)
+      // Canvas Y points down, so the map heading delta has the opposite sign.
+      ctx.rotate(rotation.yaw - preview.yaw)
+      ctx.translate(-center.x, -center.y)
+    }
+    ctx.fillStyle = rotation ? '#8543b3' : '#c04b22'
+    for (const [x, y] of scan) {
       const pixel = mapToPixel(map, x, y)
       ctx.fillRect(pixel.x, pixel.y, 2 / view.scale, 2 / view.scale)
     }
+    ctx.restore()
   }
-  drawRobot(ctx)
-  const preview = gesture?.pose ?? props.posePreview
+  if (!rotation) drawRobot(ctx)
   if (preview) {
     const point = mapToPixel(map, preview.x, preview.y)
     ctx.save()
@@ -466,6 +479,21 @@ function onWheel(event: WheelEvent) {
 function onPointerDown(event: PointerEvent) {
   if (!mapReady.value || event.button !== 0) return
   if (!event.isPrimary || gesture) return
+  if (props.rotation && props.posePreview) {
+    const rect = wrapRef.value!.getBoundingClientRect()
+    const pose = props.posePreview
+    const point = mapToPixel(map, pose.x, pose.y)
+    const centerX = rect.left + view.offsetX + point.x * view.scale
+    const centerY = rect.top + view.offsetY + point.y * view.scale
+    const angle = map.origin[2] - pose.yaw
+    const tipX = centerX + 28 * Math.cos(angle)
+    const tipY = centerY + 28 * Math.sin(angle)
+    if (Math.hypot(event.clientX - tipX, event.clientY - tipY) <= 16) {
+      gesture = { id: event.pointerId, startX: centerX, startY: centerY, pose: { ...pose } }
+      wrapRef.value?.setPointerCapture(event.pointerId)
+      return
+    }
+  }
   if (props.pickPose) {
     const rect = wrapRef.value!.getBoundingClientRect()
     const px = (event.clientX - rect.left - view.offsetX) / view.scale
@@ -505,13 +533,14 @@ function updateHeading(event: PointerEvent) {
   if (!gesture) return
   const dx = event.clientX - gesture.startX
   const dy = gesture.startY - event.clientY
+  if (props.rotation && Math.hypot(dx, dy) < 4) return
   const angle = Math.atan2(dy, dx) + map.origin[2]
   gesture.pose.yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
 }
 
 function onPointerUp(event: PointerEvent) {
   if (gesture?.id === event.pointerId) {
-    if (Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) >= 8) {
+    if (props.rotation || Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) >= 8) {
       updateHeading(event)
       emit('posePicked', { ...gesture.pose })
     } else {
@@ -564,7 +593,7 @@ watch([mapSourceKey, () => props.liveSnapshot], (_, previous) => {
     void loadMapFromRoute(props.route)
   }
 }, { immediate: true })
-watch([() => props.pickPose, () => props.liveSnapshot], () => cancelPointer())
+watch([() => props.rotation, () => props.pickPose, () => props.liveSnapshot], () => cancelPointer())
 watch(() => props.posePreview, draw)
 watch(() => props.route?.executorJson, draw, { deep: true })
 watch(
@@ -602,6 +631,7 @@ defineExpose({ recenter })
 }
 
 .ros-monitor-map.dragging { cursor: grabbing; }
+.rotation-legend { color: #8543b3; }
 .ros-monitor-map.compact { min-height: 0; }
 
 canvas {

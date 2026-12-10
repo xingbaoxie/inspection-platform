@@ -52,7 +52,7 @@ npm run dev
 
 - REST 和权限以运行中的 `/swagger-ui.html`、`/v3/api-docs` 和仓库内的 [OpenAPI JSON](shared/generated/openapi.json) 为准。设备接口、状态、事件、重试和部署摘要见[共用设备协议](docs/protocol/robot-platform-v1.md)。
 - `APP_ROBOT_MODE` 支持 `bridge`（实车）和 `simulation`（本地演示）。实车通过 HTTPS 向 Robot Bridge 发心跳、领任务和回传事件。Spring 的 `app.robot.bridge-robot-id-mappings` 对应业务设备 ID 与 Bridge 设备 ID。
-- 实时地图、图片和现场作业使用 `app.robot.preview-robot-id`、`app.robot.preview-url` 和 `app.robot.operations-token`。预览地址指向通过 SSH 隧道访问的车端 `/preview.jpg`；现场作业和设备上传使用各自的令牌。只读联调设备加入 Bridge 的 `BRIDGE_READ_ONLY_ROBOTS`。
+- 实时地图、图片和现场作业使用 `app.robot.preview-robot-id`、`app.robot.preview-url` 和 `app.robot.operations-token`。局域网测试车的预览地址指向车端 HTTP 的 `/preview.jpg`；现场作业和设备上传使用各自的令牌。只读联调设备加入 Bridge 的 `BRIDGE_READ_ONLY_ROBOTS`。
 - Bridge 启用 `BRIDGE_MAP_UPLOAD_ENABLED` 后接收地图，审核通过才可规划路线。启用 `BRIDGE_INSPECTION_IMAGE_UPLOAD_ENABLED` 后接收照片。Nginx、Bridge 和 Spring 的上传上限应匹配，示例为单张 20 MiB。采集事件到达后显示「已拍待传」，照片入库后显示「已回传」。按执行、圈次和点序核对照片及报告。
 - 无运动联调依次核对登录、Bridge 健康检查、设备新心跳、部署包校验、照片入库和报告。地图加载、定位、导航和运动验收由现场操作员执行。
 

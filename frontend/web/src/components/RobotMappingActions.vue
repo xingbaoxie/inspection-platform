@@ -1,25 +1,55 @@
 <template>
-  <section v-if="summary" class="mapping-actions">
-    <strong>地图作业</strong>
-    <span>{{ modeLabel }}</span>
-    <el-button size="small" :disabled="busy || summary.mode !== 'IDLE'" @click="submit('MAP_START')">开始建图</el-button>
-    <el-input v-model="name" size="small" placeholder="地图名称" aria-label="地图名称" maxlength="64" />
-    <el-button size="small" type="primary" :disabled="busy || !summary.ready || !validName || !summary.mode.endsWith('MAPPING')" @click="submit('MAP_SAVE')">保存地图</el-button>
-    <el-button size="small" :disabled="busy || summary.mode !== 'MANAGED_MAPPING'" @click="submit('MAP_STOP')">结束建图</el-button>
-    <el-select v-model="mapChoice" size="small" placeholder="选择地图版本" aria-label="选择地图版本" style="width:220px" @change="deploymentId = ''" @visible-change="$event && loadMaps()">
-      <el-option v-for="asset in maps" :key="asset.id" :label="asset.yamlName + ' · ' + asset.id" :value="asset.id" />
-    </el-select>
-    <el-button size="small" :disabled="busy || !mapChoice || summary.mode !== 'IDLE'" @click="submit('MAP_STAGE')">暂存所选版本</el-button>
-    <template v-if="summary.navigationMap">
-      <span>导航地图 · {{ summary.navigationMap.displayName || summary.navigationMap.name }}</span>
-      <el-input v-if="summary.mode === 'IDLE'" v-model.trim="deploymentId" size="small" placeholder="使用路线禁行区时填写部署 ID" aria-label="路线部署 ID" style="width:240px" />
-      <span v-if="summary.keepout">已绑定部署 {{ summary.keepout.deploymentId }} · {{ summary.keepout.zones }} 个禁行区 · {{ summary.filterReady ? '过滤器就绪' : '等待过滤器' }}</span>
-      <el-button size="small" :disabled="busy || summary.mode !== 'IDLE' || (!!deploymentId && !!mapChoice && summary.navigationMap.assetId !== mapChoice)" @click="submit('MAP_LOAD')">加载地图并启动导航</el-button>
-      <el-button size="small" :disabled="busy || summary.mode !== 'MANAGED_NAVIGATION'" @click="submit('NAV_STOP')">退出导航模式</el-button>
-    </template>
-    <el-button v-if="activeGoalId" type="danger" size="small" :disabled="sending" @click="submit('NAV_CANCEL')">取消当前目标</el-button>
-    <router-link v-if="summary.lastOperation?.mapAssetId" to="/robot-operations?tab=assets">查看地图版本</router-link>
-    <small role="status">{{ message || progress }}</small>
+  <section v-if="summary" class="mapping-actions" aria-label="地图作业">
+    <header class="mapping-header">
+      <div class="mapping-heading">
+        <h2>地图作业</h2>
+        <span class="mapping-mode" :class="{ ready: poseSession }">{{ modeLabel }}</span>
+      </div>
+      <div v-if="message || progress || summary.lastOperation?.mapAssetId" class="mapping-result">
+        <small v-if="message || progress" role="status">
+          <strong>{{ message ? '操作提示' : operationLabels[summary.lastOperation?.kind || ''] || '最近作业' }}</strong>
+          <span>{{ message || progress }}</span>
+        </small>
+        <router-link v-if="summary.lastOperation?.mapAssetId" to="/robot-operations?tab=assets">查看地图版本</router-link>
+      </div>
+    </header>
+
+    <div class="mapping-groups" :class="{ recording: summary.mode.endsWith('MAPPING') }">
+      <div class="mapping-group">
+        <h3>现场建图</h3>
+        <template v-if="summary.mode.endsWith('MAPPING')">
+          <div class="map-control-row">
+            <el-input v-model="name" placeholder="如 dev_room" aria-label="地图名称" maxlength="64" />
+            <el-button type="primary" :disabled="busy || !summary.ready || !validName" @click="submit('MAP_SAVE')">保存地图</el-button>
+            <el-button v-if="summary.mode === 'MANAGED_MAPPING'" :disabled="busy" @click="submit('MAP_STOP')">结束建图</el-button>
+          </div>
+          <small v-if="name && !validName" class="field-hint">地图名称仅支持英文字母、数字、下划线和短横线</small>
+        </template>
+        <el-button v-else :disabled="busy || summary.mode !== 'IDLE'" @click="submit('MAP_START')">开始建图</el-button>
+      </div>
+
+      <div class="mapping-group">
+        <h3>地图版本</h3>
+        <div class="map-control-row">
+          <el-select v-model="mapChoice" placeholder="选择地图版本" aria-label="选择地图版本" @change="deploymentId = ''" @visible-change="$event && loadMaps()">
+            <el-option v-for="asset in maps" :key="asset.id" :label="asset.yamlName + ' · ' + asset.id" :value="asset.id" />
+          </el-select>
+          <el-button :disabled="busy || !mapChoice || summary.mode !== 'IDLE'" @click="submit('MAP_STAGE')">暂存所选版本</el-button>
+        </div>
+      </div>
+
+      <div class="mapping-group">
+        <h3>{{ poseSession ? '当前导航地图' : '车端已暂存' }}</h3>
+        <div v-if="summary.navigationMap" class="navigation-map-row">
+          <strong class="navigation-map-name">{{ summary.navigationMap.displayName || summary.navigationMap.name }}</strong>
+          <el-button v-if="summary.mode === 'MANAGED_NAVIGATION'" :disabled="busy" @click="submit('NAV_STOP')">退出导航模式</el-button>
+          <el-button v-else type="primary" :disabled="busy || summary.mode !== 'IDLE' || (!!deploymentId && !!mapChoice && summary.navigationMap.assetId !== mapChoice)" @click="submit('MAP_LOAD')">{{ deploymentId ? '加载地图，准备导航' : '加载地图并定位' }}</el-button>
+        </div>
+        <span v-else class="field-hint">请先暂存一个地图版本</span>
+        <el-button v-if="activeGoalId" type="danger" :disabled="sending" @click="submit('NAV_CANCEL')">取消当前目标</el-button>
+        <span v-if="summary.keepout" class="field-hint">已绑定部署 {{ summary.keepout.deploymentId }} · {{ summary.keepout.zones }} 个禁行区 · {{ summary.filterReady ? '过滤器就绪' : '等待过滤器' }}</span>
+      </div>
+    </div>
   </section>
   <p v-else role="status">{{ loadError || '正在读取车端作业状态…' }}</p>
 </template>
@@ -83,6 +113,11 @@ const explanations: Record<string, string> = {
   KEEPOUT_ROTATED_GRID_UNSUPPORTED: '当前禁行区过滤器要求地图原点朝向为零',
   KEEPOUT_PROFILE_UNSUPPORTED: '当前禁行区配置支持 ROSOrin 麦克纳姆车型',
   INTERRUPTED: '作业被中断，请核对设备状态',
+}
+const operationLabels: Record<string, string> = {
+  MAP_START: '开始建图', MAP_SAVE: '保存地图', MAP_STOP: '结束建图',
+  MAP_STAGE: '暂存地图', MAP_LOAD: '加载地图', NAV_STOP: '退出导航',
+  SET_INITIAL_POSE: '校正位置', NAV_GOAL: '临时导航', NAV_CANCEL: '取消目标',
 }
 const states: Record<string, string> = {
   RUNNING: '执行中', SUCCEEDED: '已完成', FAILED: '失败', QUEUED: '等待上传',
@@ -155,8 +190,100 @@ async function submit(kind: 'MAP_STAGE' | 'MAP_START' | 'MAP_SAVE' | 'MAP_STOP' 
 }
 </script>
 <style scoped>
-.mapping-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px 16px; margin-bottom:12px; background:white; border:1px solid #dce7ec }
-.mapping-actions .el-input { width:160px }
-.mapping-actions small { flex-basis:100% }
-.mapping-actions small:empty { display:none }
+.mapping-actions {
+  margin-bottom: 12px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  background: #fff;
+  container-type: inline-size;
+}
+.mapping-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--el-border-color-light);
+}
+.mapping-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.mapping-mode {
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+}
+.mapping-mode.ready { background: #eaf6ee; color: #21643b; }
+.mapping-header h2, .mapping-group h3 { margin: 0; color: var(--el-text-color-primary); }
+.mapping-header h2 { font-size: 15px; }
+.mapping-group h3 { font-size: 13px; font-weight: 600; }
+.mapping-groups {
+  display: grid;
+  grid-template-columns: 138px minmax(240px, 365px) minmax(0, 1fr);
+  --mapping-group-padding: 14px;
+}
+.mapping-groups.recording { grid-template-columns: minmax(280px, 370px) minmax(240px, 365px) minmax(0, 1fr); }
+.mapping-group {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px var(--mapping-group-padding);
+}
+.mapping-group + .mapping-group { border-inline-start: 1px solid var(--el-border-color-light); }
+.map-control-row, .navigation-map-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  width: 100%;
+}
+.map-control-row :deep(.el-input), .map-control-row :deep(.el-select) {
+  flex: 1 1 140px;
+  min-width: min(100%, 140px);
+}
+.mapping-group :deep(.el-button) { margin: 0; box-shadow: none; border-radius: 6px; }
+.navigation-map-name {
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.field-hint { font-size: 12px; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
+.mapping-result {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--el-text-color-regular);
+  min-width: 0;
+  font-size: 12px;
+}
+.mapping-result small { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: inherit; min-width: 0; }
+.mapping-result span { overflow-wrap: anywhere; }
+.mapping-result a { color: var(--el-color-primary); }
+@container (max-width: 960px) {
+  .mapping-groups {
+    --mapping-group-padding: 12px;
+    grid-template-columns: 138px minmax(235px, 1fr) minmax(275px, 1.2fr);
+  }
+  .mapping-groups.recording { grid-template-columns: minmax(245px, 1fr) minmax(0, 1fr); }
+  .mapping-groups.recording .mapping-group:last-child {
+    grid-column: 1 / -1;
+    border-inline-start: 0;
+    border-top: 1px solid var(--el-border-color-light);
+  }
+}
+@container (max-width: 695px) {
+  .mapping-groups, .mapping-groups.recording { grid-template-columns: minmax(0, 1fr); }
+  .mapping-group + .mapping-group {
+    border-inline-start: 0;
+    border-top: 1px solid var(--el-border-color-light);
+  }
+}
 </style>
