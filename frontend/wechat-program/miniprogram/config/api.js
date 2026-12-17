@@ -26,7 +26,7 @@ try {
 }
 
 if (local.mockMode !== undefined) {
-  console.warn('[power-inspection] api.local.js 中的 mockMode 已废弃且不再生效，请使用: npm run miniprogram:env:mock')
+  console.warn('[inspection-platform] api.local.js 中的 mockMode 已废弃且不再生效，请使用: npm run miniprogram:env:mock')
 }
 
 const { mockMode: _localMockModeIgnored, ...localOverrides } = local

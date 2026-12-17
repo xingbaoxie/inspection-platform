@@ -11,10 +11,10 @@
     <relativePath/>
   </parent>
 
-  <groupId>com.powerinspection</groupId>
-  <artifactId>power-inspection-backend</artifactId>
+  <groupId>com.inspection</groupId>
+  <artifactId>inspection-platform-backend</artifactId>
   <version>1.0.0</version>
-  <name>power-inspection-backend</name>
+  <name>inspection-platform-backend</name>
   <description>Backend for the Smart Inspection Platform.</description>
 
   <properties>

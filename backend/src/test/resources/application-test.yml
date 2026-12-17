@@ -18,7 +18,7 @@ app:
   scheduling:
     enabled: false
   jwt:
-    secret: test-secret-for-power-inspection
+    secret: test-secret-for-inspection-platform
     access-ttl-seconds: 3600
     refresh-session-ttl-seconds: 7200
     refresh-remember-ttl-seconds: 604800

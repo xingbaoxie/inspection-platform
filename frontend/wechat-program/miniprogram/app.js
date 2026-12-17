@@ -21,13 +21,13 @@ App({
 
   onLaunch() {
     if (apiConfig.mockMode === 'openapi') {
-      console.warn('[power-inspection] OpenAPI Mock 模式：请求', apiConfig.baseUrl)
+      console.warn('[inspection-platform] OpenAPI Mock 模式：请求', apiConfig.baseUrl)
     } else {
-      console.info('[power-inspection] 真实后端模式：', apiConfig.baseUrl)
+      console.info('[inspection-platform] 真实后端模式：', apiConfig.baseUrl)
     }
     const { invalidateSessionIfApiBaseChanged } = require('./utils/request')
     if (invalidateSessionIfApiBaseChanged()) {
-      console.warn('[power-inspection] API 地址已变更，已清除旧登录状态')
+      console.warn('[inspection-platform] API 地址已变更，已清除旧登录状态')
     }
     // 延迟恢复会话，避免 onLaunch 阶段 reLaunch 导致模拟器白屏/启动失败
     const restore = () => this.restoreSession()
@@ -96,7 +96,7 @@ App({
         }
       })
       .catch((err) => {
-        console.warn('[power-inspection] restoreSession failed', err?.message || err)
+        console.warn('[inspection-platform] restoreSession failed', err?.message || err)
         if (!api.getSession()) {
           this.clearUser({ redirect: false })
           return

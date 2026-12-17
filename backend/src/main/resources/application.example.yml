@@ -4,7 +4,7 @@ server:
 
 spring:
   application:
-    name: power-inspection-backend
+    name: inspection-platform-backend
   servlet:
     multipart:
       max-file-size: ${SPRING_MULTIPART_MAX_FILE_SIZE:1GB}

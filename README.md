@@ -85,7 +85,7 @@ npm run dev
 管理端沿用现场部署流程。以下路径、端口和服务名仅供参考。
 
 1. 管理端环境变量由现场部署流程提供。Bridge 配置见 [.env.example](integration/robot-bridge/.env.example)，实际配置放在 `/etc/robot-bridge/robot-bridge.env`。配置文件使用服务账户可读的最小权限，真实凭据仅存放在现场。
-2. 后端 jar 和 Web 的 `dist/` 放进对应的版本目录，通过 `/opt/power-inspection/current` 切换发布版本。Bridge 按现场部署流程发布。
+2. 后端 jar 和 Web 的 `dist/` 放进对应的版本目录，通过 `/opt/inspection-platform/current` 切换发布版本。Bridge 按现场部署流程发布。
 3. 使用 systemd 时，安装或更新单元后运行 `systemctl daemon-reload`。Nginx 配置检查通过后再重载。
 4. Web、API 和 STOMP 走 HTTPS 443。车端设备 API 使用 HTTPS 8000 和 `/robot-api/`。Spring 通过 `ROBOT_BRIDGE_BASE_URL=http://127.0.0.1:8001` 访问 Bridge 管理面；8080 和 8001 保持回环监听。公网访问 `/bridge/v1/health` 应返回 404。私有 CA 通过车端 `YLHB_CLOUD_CA_FILE` 配置。
 5. Bridge 的 `BRIDGE_API_TOKEN` 与 Spring 的 `ROBOT_BRIDGE_ADMIN_TOKEN` 配对，Bridge 的 `PLATFORM_BEARER_TOKEN` 与 Spring 的 `ROBOT_BRIDGE_PLATFORM_TOKEN` 配对。设备 API 使用 `ROBOT_AUTH_TOKENS_JSON` 配置的设备令牌。
@@ -97,8 +97,8 @@ npm run dev
 ```bash
 curl -fsS http://127.0.0.1:8080/api/v1/health
 curl -fsS https://inspection.example.com/api/v1/health
-sudo systemctl status power-inspection-backend robot-bridge --no-pager
-sudo journalctl -u power-inspection-backend -u robot-bridge -n 200 --no-pager
+sudo systemctl status inspection-platform-backend robot-bridge --no-pager
+sudo journalctl -u inspection-platform-backend -u robot-bridge -n 200 --no-pager
 ```
 
 回滚时停止受影响的服务，保留现场数据，核对旧版本和数据库迁移的兼容性。恢复旧发布链接、配置和必要的备份后，重新加载 systemd 并检查 Nginx 语法，复核健康接口、登录、设备心跳及历史记录。

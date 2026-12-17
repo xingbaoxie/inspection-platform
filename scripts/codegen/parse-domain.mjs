@@ -8,12 +8,12 @@ const repoRoot = path.resolve(__dirname, '../..')
 const v18Path = path.join(repoRoot, 'backend/src/main/resources/db/migration/V18__domain_hard_constraints.sql')
 const workOrderControllerPath = path.join(
   repoRoot,
-  'backend/src/main/java/com/powerinspection/workorder/WorkOrderController.java',
+  'backend/src/main/java/com/inspection/platform/workorder/WorkOrderController.java',
 )
-const userRolePath = path.join(repoRoot, 'backend/src/main/java/com/powerinspection/user/UserRole.java')
+const userRolePath = path.join(repoRoot, 'backend/src/main/java/com/inspection/platform/user/UserRole.java')
 const alarmPolicyPath = path.join(
   repoRoot,
-  'backend/src/main/java/com/powerinspection/alarm/AlarmWorkOrderPolicyService.java',
+  'backend/src/main/java/com/inspection/platform/alarm/AlarmWorkOrderPolicyService.java',
 )
 
 function extractCheckInValues(source, tableConstraintPrefix) {

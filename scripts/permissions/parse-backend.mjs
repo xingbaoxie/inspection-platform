@@ -7,7 +7,7 @@ const repoRoot = path.resolve(__dirname, '../..')
 
 const permissionJavaPath = path.join(
   repoRoot,
-  'backend/src/main/java/com/powerinspection/user/Permission.java',
+  'backend/src/main/java/com/inspection/platform/user/Permission.java',
 )
 /** @returns {Record<string, string>} e.g. TASK_VIEW -> task:view */
 export function parsePermissionEnum(source) {
