@@ -73,7 +73,7 @@ function computeYawFromPixel(originPx, pointerPx) {
   return round3(-Math.atan2(pointerPx.y - originPx.y, pointerPx.x - originPx.x))
 }
 
-/** 与 route_map_tool.html buildRouteJson 字段一致 */
+/** 按路线协议 v2 生成导出数据。 */
 function buildRouteJson(rosRoute) {
   if (!rosRoute) return null
   const routeDef = rosRoute.routes && rosRoute.routes[0] ? rosRoute.routes[0] : {}

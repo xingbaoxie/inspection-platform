@@ -10,7 +10,7 @@
 | 更新时间 | 2026-12-09 |
 | 验收依据 | 以部署版本和对应 Runbook 结果为准 |
 | 责任人 | 平台后端、Robot Bridge 与 ROSOrin 车端共同维护 |
-| 单一事实来源 | 平台仓库 `docs/protocol/robot-platform-v1.md`；机器人仓库同路径为字节一致副本 |
+| 单一事实来源 | 管理平台仓库 `docs/protocol/robot-platform-v1.md`，机器人仓库不再维护副本 |
 
 兼容原则：同一主版本只允许新增可选字段、可选事件和错误码；不得改变既有字段含义、哈希算法、幂等规则或终态语义。消费者必须忽略未知可选字段，生产者不得删除必填字段。破坏性修改必须升级协议版本。
 
@@ -696,13 +696,16 @@ sequenceDiagram
 
 兼容策略：新增可选字段、可选事件和错误码保持 `protocolVersion: "1.0"`；删除必填字段、改变字段含义、幂等语义或终态语义等破坏性变更才升级到 `2.0`。
 
-## 17. 双仓同步与发布检查
+## 17. 协议维护与发布检查
 
-协议修改只在平台主文件完成，然后显式传入机器人仓库路径：
+只在管理平台仓库维护本文。协议发生变化时，核对平台、Bridge 和车端的接口、状态及验收文档，发布记录注明协议修订号和平台提交版本。日常发布无需在机器人仓库生成或检查副本。
+
+需要随交付包附带协议时，在管理平台仓库根目录执行以下命令。示例使用新建的临时目录，也可以指定已有的交付包根目录。
 
 ```bash
-./scripts/sync_robot_protocol.sh --write <robot-repo-root>
-./scripts/sync_robot_protocol.sh --check <robot-repo-root>
+delivery_dir=$(mktemp -d)
+bash scripts/sync_robot_protocol.sh --write "$delivery_dir"
+bash scripts/sync_robot_protocol.sh --check "$delivery_dir"
 ```
 
-`--check` 使用 `cmp` 只读比较并打印两份文件的 SHA-256；`--write` 才会覆盖机器人副本。每次协议修改必须同时提交主协议、机器人同步副本及两边受影响的接口/状态/验收文档；发布记录保存脚本输出的两条 SHA-256。
+`--write` 会创建或覆盖交付目录下的 `docs/protocol/robot-platform-v1.md`。核对已有交付包时只运行 `--check`，由脚本逐字节比较主文档和交付副本并输出 SHA-256。文件缺失或内容不同会导致检查失败。

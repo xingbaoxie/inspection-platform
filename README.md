@@ -128,4 +128,4 @@ curl -fsS http://127.0.0.1:9001/ready
 | 小程序与 OpenAPI | 仓库根目录运行 `npm run codegen:check` |
 | Robot Bridge | 在安装 [requirements.txt](integration/robot-bridge/requirements.txt) 的环境执行 `cd integration/robot-bridge && python3 smoke.py` |
 | 更新生成物 | `npm run codegen` 或 `npm run api:export-and-generate` |
-| 检查双仓协议 | `bash scripts/sync_robot_protocol.sh --check ../electric-power-inspection-robot` |
+| 核对交付包中的设备协议（可选） | 见[协议维护与发布检查](docs/protocol/robot-platform-v1.md#17-协议维护与发布检查) |
