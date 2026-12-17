@@ -179,10 +179,6 @@ const router = createRouter({
           meta: { title: '菜单管理', requiresAuth: true, permissions: ['page:menus', 'user:manage'] },
         },
         {
-          path: 'permissions', name: 'PermissionManage', component: () => import('@/views/PermissionManage.vue'),
-          meta: { title: '权限管理', requiresAuth: true, permissions: ['page:permissions', 'user:manage'] },
-        },
-        {
           path: 'access-empty', name: 'AccessEmpty', component: () => import('@/views/AccessEmpty.vue'),
           meta: { title: '访问权限', requiresAuth: true },
         },

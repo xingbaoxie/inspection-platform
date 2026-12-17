@@ -49,7 +49,7 @@ npm run dev
 - **文件型 H2** 适合保留本地数据。设置 `SPRING_DATASOURCE_URL=jdbc:h2:file:./data/inspection;MODE=MySQL;DATABASE_TO_LOWER=TRUE`，驱动 `org.h2.Driver`，用户名 `sa`，开发库密码可为空。
 - **MySQL** 使用预先创建的数据库，复制 [application.example.yml](backend/src/main/resources/application.example.yml) 为本地 `application.yml`，设置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 和 `JWT_SECRET`，运行 `mvn spring-boot:run`。
 - 正式空库通过 `APP_BOOTSTRAP_ADMIN_USERNAME` 和 `APP_BOOTSTRAP_ADMIN_PASSWORD` 初始化首个管理员。其他账号由管理员创建。测试 profile 或显式启用 `APP_DEMO_ACCOUNTS_ENABLED=true` 时，后端启动会创建缺失的演示账号，并更新仍使用旧默认密码的预置账号。自定义密码会保留。
-- H2 和 MySQL 共用 [Flyway 迁移](backend/src/main/resources/db/migration/)。V39 增加图片圈次和点序，V40 增加角色、菜单、权限和审计，并按原角色迁移账号。升级步骤见下方「服务器部署与回滚」。
+- H2 和 MySQL 共用 [Flyway 迁移](backend/src/main/resources/db/migration/)。V39 增加图片圈次和点序，V40 增加角色、菜单、权限和审计，并按原角色迁移账号。V41 移除独立权限页面及其入口授权，保留角色授权与审计记录。升级步骤见下方「服务器部署与回滚」。
 
 ## 巡检操作
 
@@ -64,7 +64,7 @@ npm run dev
 
 ## 账号与权限
 
-「系统管理」提供用户、角色、菜单和权限管理。管理员拥有全部已登记的功能权限。角色可分配多个，菜单和按钮读取服务端的有效权限，业务接口独立鉴权。机器人启动、工单流转和研判审批继续走各自的条件校验。
+「系统管理」提供用户管理、角色管理和菜单管理。请在「角色管理」中分配权限。管理员拥有全部已登记的功能权限。角色可分配多个，菜单和按钮读取服务端的有效权限，业务接口独立鉴权。机器人启动、工单流转和研判审批继续走各自的条件校验。
 
 ## 小程序
 

@@ -14,7 +14,6 @@ export const PERMISSION_VALUES = [
   'page:menus',
   'page:monitor',
   'page:notifications',
-  'page:permissions',
   'page:records',
   'page:robot-operations',
   'page:robots',

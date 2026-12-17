@@ -67,6 +67,16 @@ class RbacIntegrationTests {
   }
 
   @Test
+  void standalonePermissionPageIsRemovedButRoleGrantCatalogRemains() throws Exception {
+    String admin = login("admin", "Aa123456");
+    var session = data(ok(get("/api/v1/auth/me"), admin, null));
+    assertThat(session.path("menus").toString()).contains("/users", "/roles", "/menus").doesNotContain("/permissions");
+    assertThat(session.path("permissions").toString()).contains("user:manage", "page:roles").doesNotContain("page:permissions");
+    assertThat(data(ok(get("/api/v1/menus/routes"), admin, null)).toString()).doesNotContain("page:permissions");
+    assertThat(data(ok(get("/api/v1/permissions"), admin, null)).toString()).contains("task:view").doesNotContain("page:permissions");
+  }
+
+  @Test
   void hidingMenusDoesNotRevokePageGrantsAndRegistrationStaysClosed() throws Exception {
     String admin = login("admin", "Aa123456");
     String token = login("viewer", "Aa123456");

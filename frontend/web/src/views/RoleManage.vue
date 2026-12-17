@@ -76,7 +76,7 @@ const readOnly = computed(() => editingRole.value?.role.code === 'ADMIN')
 const chosen = ref<string[]>([])
 const filter = ref('')
 const message = (e: unknown) => e instanceof Error ? e.message : '操作失败'
-const systemOnly = (code: string) => ['user:manage', 'page:users', 'page:roles', 'page:menus', 'page:permissions'].includes(code)
+const systemOnly = (code: string) => ['user:manage', 'page:users', 'page:roles', 'page:menus'].includes(code)
 
 const groups = computed(() => {
   const groups = new Map<string, PermissionEntry[]>()

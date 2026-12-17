@@ -42,8 +42,7 @@ public enum Permission {
   PAGE_STATISTICS("page:statistics"),
   PAGE_USERS("page:users"),
   PAGE_ROLES("page:roles"),
-  PAGE_MENUS("page:menus"),
-  PAGE_PERMISSIONS("page:permissions");
+  PAGE_MENUS("page:menus");
 
   private final String value;
 

@@ -8,15 +8,6 @@ export interface UserCreate extends UserEdit { username: string; password: strin
 export interface RoleEdit { code?: string; name: string; description: string; enabled?: boolean; copyFrom?: string }
 export type MenuEdit = Pick<MenuEntry, 'parentId' | 'name' | 'icon' | 'routeKey' | 'sortOrder' | 'visible'>
 export interface RegisteredRoute { key: string; name: string; permission: string; required: string | null }
-export interface AuditEvent {
-  id: string
-  actorId: string
-  action: string
-  targetId: string
-  before: unknown
-  after: unknown
-  createdAt: string
-}
 
 export const rbacApi = {
   users: () => http.get<UserAccount[]>('/users'),
@@ -38,5 +29,4 @@ export const rbacApi = {
   deleteMenu: (id: string) => http.delete<void>(`/menus/${id}`),
   order: (items: Pick<MenuEntry, 'id' | 'parentId' | 'sortOrder'>[]) => http.put<MenuEntry[]>('/menus/order', { items }),
   permissions: () => http.get<PermissionEntry[]>('/permissions'),
-  audit: (page: number, size: number) => http.get<AuditEvent[]>(`/rbac/audit-events?page=${page}&size=${size}`),
 }

@@ -31,10 +31,9 @@ public final class RbacCatalog {
       new RouteEntry("statistics", "统计分析", Permission.PAGE_STATISTICS, Permission.TASK_VIEW),
       new RouteEntry("users", "用户管理", Permission.PAGE_USERS, Permission.USER_MANAGE),
       new RouteEntry("roles", "角色管理", Permission.PAGE_ROLES, Permission.USER_MANAGE),
-      new RouteEntry("menus", "菜单管理", Permission.PAGE_MENUS, Permission.USER_MANAGE),
-      new RouteEntry("permissions", "权限管理", Permission.PAGE_PERMISSIONS, Permission.USER_MANAGE));
+      new RouteEntry("menus", "菜单管理", Permission.PAGE_MENUS, Permission.USER_MANAGE));
 
-  public static final Set<String> PROTECTED = Set.of("system", "users", "roles", "menus", "permissions");
+  public static final Set<String> PROTECTED = Set.of("system", "users", "roles", "menus");
   public static final Set<String> ICONS = Set.of("Menu", "Odometer", "Monitor", "Bell", "Tickets", "Connection",
       "Message", "Aim", "VideoPlay", "MapLocation", "Cpu", "View", "Document", "DataAnalysis", "User", "UserFilled", "Lock");
 
