@@ -10,7 +10,7 @@
     <p v-if="selectedId && !canOperate">当前账号可查看地图，执行作业需要路线编辑权限。</p>
     <div class="map-workspace">
       <section class="map-panel" aria-label="实车地图与位姿">
-        <el-empty v-if="!selectedId" description="请选择机器人以查看地图和作业状态" />
+        <el-empty v-if="!selectedId" :description="route.query.robotId ? '未找到指定机器人，请核对设备编号' : '请选择机器人以查看地图和作业状态'" />
         <RosSlamMonitorMap v-else-if="snapshot" :live-snapshot="snapshot" :live-scan="state?.scan" :robot-position="position" />
         <el-empty v-else :description="unavailable ? '当前机器人实时地图接口不可用' : '等待车端发布地图'" />
       </section>

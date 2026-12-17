@@ -1,0 +1,18 @@
+.robot-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: white;
+  background: radial-gradient(ellipse 32% 100% at 85% 45%, #1e72b3, transparent),
+    linear-gradient(115deg, #102d52, #164378 70%, #144e8b);
+}
+.robot-banner:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(#a6e0ff1c 1px, transparent 1px),
+    linear-gradient(90deg, #a6e0ff1c 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: linear-gradient(to right, transparent 50%, black);
+  z-index: -2;
+}

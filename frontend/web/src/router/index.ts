@@ -100,13 +100,13 @@ const router = createRouter({
           path: 'robots',
           name: 'Robots',
           component: () => import('@/views/RobotManage.vue'),
-          meta: { title: '机器人管理', requiresAuth: true, permissions: ['page:robots', 'robot:manage'], breadcrumbs: [{ label: '资产感知' }, { label: '机器人管理' }] },
+          meta: { title: '机器人管理', requiresAuth: true, permissions: ['page:robots', 'robot:manage'], breadcrumbs: [{ label: '基础资源' }, { label: '机器人管理' }] },
         },
         {
           path: 'robots/status',
           name: 'RobotStatus',
           component: () => import('@/views/RobotStatus.vue'),
-          meta: { title: '机器人在线状态', requiresAuth: true, permissions: ['page:robots', 'robot:manage'], breadcrumbs: [{ label: '资产感知' }, { label: '机器人在线状态' }] },
+          meta: { title: '全部设备心跳', requiresAuth: true, permissions: ['page:robots', 'robot:manage'], breadcrumbs: [{ label: '基础资源' }, { label: '全部设备心跳' }] },
         },
         {
           path: 'detection',

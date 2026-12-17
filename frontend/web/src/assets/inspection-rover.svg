@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 230" fill="none">
+ <defs>
+  <linearGradient id="metal" x2=".3" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#99c9ef"/></linearGradient>
+  <linearGradient id="face" x2="0" y2="1"><stop stop-color="#6aa5dc"/><stop offset="1" stop-color="#275189"/></linearGradient>
+  <linearGradient id="dark" x2=".5" y2="1"><stop stop-color="#254b7c"/><stop offset="1" stop-color="#07172f"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#35ecff" stop-opacity=".72"/><stop offset="1" stop-color="#15afff" stop-opacity="0"/></radialGradient>
+  <g id="wheel" stroke="#698bad" stroke-width="1">
+   <path fill="#0b182d" d="M-13-27L5-30Q27-29 29-2T13 27L-5 31Z"/>
+   <ellipse rx="23" ry="30" fill="url(#dark)" stroke-width="6" stroke="#102338"/>
+   <ellipse rx="23" ry="30" stroke="#547697" stroke-width="5" stroke-dasharray="3 7.45"/>
+   <ellipse rx="15" ry="20" fill="#101e36" stroke="#8babca" stroke-width="2"/>
+   <ellipse rx="11" ry="15" fill="url(#face)"/><ellipse rx="6" ry="8" fill="#132541" stroke="#bdd8ef"/>
+   <path d="M-9-25l9 5m-18 3 8 6m-13 4 8 6m-9 5 9 6m-4 5 9 6M2-28l10 6m0 2 9 7" stroke="#7f98b1" stroke-width="3" stroke-linecap="round"/>
+  </g>
+ </defs>
+ <ellipse cx="224" cy="170" rx="196" ry="55" fill="url(#glow)" opacity=".55"/>
+ <g stroke="#71dbff">
+  <ellipse cx="224" cy="170" rx="186" ry="52" opacity=".28"/>
+  <ellipse cx="224" cy="170" rx="171" ry="46" opacity=".6" stroke-dasharray="2 7"/>
+  <path d="M38 170a186 52 0 0 1 49-35m56 82a186 52 0 0 1-60-13m283 0a186 52 0 0 0 44-34" stroke-width="2"/>
+ </g>
+ <ellipse cx="222" cy="169" rx="118" ry="31" fill="#021633" opacity=".65"/>
+ <use href="#wheel" transform="translate(311 141) rotate(-15)"/>
+ <use href="#wheel" transform="translate(202 163) rotate(-15) scale(.92)"/>
+ <g stroke-linejoin="round">
+  <path d="M108 118l125-39 102 38v30l-120 43-107-42Z" fill="url(#dark)" stroke="#527799"/>
+  <path d="M215 157l120-41v22l-120 44Z" fill="url(#face)"/>
+  <path d="M104 112l124-38 109 38-124 43Z" fill="url(#metal)" stroke="#ecfbff"/>
+  <path d="M104 112l109 43v10l-109-43Z" fill="#77a6d2"/>
+  <path d="M213 155l124-43v10l-124 43Z" fill="#d6eeff"/>
+  <use href="#wheel" transform="translate(126 143) rotate(-16)"/>
+  <use href="#wheel" transform="translate(240 170) rotate(-16)"/>
+  <path d="M128 91l103-29 89 30v12l-106 35-86-33Z" fill="#122c4c" stroke="#567ea6"/>
+  <path d="M127 88v27l87 34v-29Z" fill="url(#face)" stroke="#9cc7ef"/>
+  <path d="M214 120l110-35v25l-110 39Z" fill="url(#metal)" stroke="#c9eaff"/>
+  <path d="M228 123l61-20v12l-61 21Z" fill="#1e456a"/>
+  <path d="M234 126l49-16" stroke="#43edff" stroke-width="3" stroke-dasharray="4 3"/>
+  <path d="M298 101l15-5v10l-15 5Z" fill="#1f476a"/>
+  <path d="M126 86l104-30 95 29-111 37Z" fill="url(#metal)" stroke="#eafaff" stroke-width="2"/>
+  <path d="M139 86l91-25 79 25-95 30Z" fill="#5295ce"/>
+  <path d="M163 85l68-19 59 19-75 24Z" fill="#346398"/>
+  <path d="M199 61v17c0 16 71 16 71 0V61" fill="url(#dark)" stroke="#b3dcff"/>
+  <ellipse cx="234.5" cy="61" rx="35.5" ry="11" fill="url(#metal)"/>
+  <path d="M205 52v10c0 13 59 13 59 0V52" fill="#0b2240" stroke="#719abc"/>
+  <ellipse cx="234.5" cy="52" rx="29.5" ry="9" fill="url(#metal)"/>
+  <ellipse cx="234" cy="51" rx="17" ry="5" fill="#4879a9"/>
+  <path d="M202 69c9 10 56 11 65 0" stroke="#55edff" stroke-width="2.5"/>
+  <path d="M153 97V76l21-7 51 17v20l-20 7Z" fill="url(#metal)" stroke="#d6f2ff"/>
+  <path d="M153 76l52 17v20l-52-16Z" fill="#0a223d" stroke="#91b0cc"/>
+  <path d="M205 93l20-7v20l-20 7Z" fill="#7da8ca"/>
+  <g stroke="#6499d3" stroke-width="2" fill="#0a162a"><circle cx="165" cy="90" r="6"/><circle cx="193" cy="99" r="6"/></g>
+  <g fill="#71f7ff"><circle cx="165" cy="90" r="2.5"/><circle cx="193" cy="99" r="2.5"/></g>
+  <path d="M142 106l46 17" stroke="#122a48" stroke-width="6"/>
+  <path d="M142 106l46 17" stroke="#88eaff" stroke-width="2" stroke-dasharray="8 4"/>
+ </g>
+ <g stroke="#82deff" opacity=".65"><path d="M193 53a42 13 0 0 1 82 0M180 53a55 19 0 0 1 108 0" stroke-dasharray="22 6"/>
+ <path d="M313 79l28-27h41M129 101l-24-24H57" stroke-dasharray="3 3"/></g>
+ <g fill="#7eeeff"><circle cx="382" cy="52" r="3"/><circle cx="57" cy="77" r="3"/><circle cx="366" cy="204" r="3"/></g>
+</svg>

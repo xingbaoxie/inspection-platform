@@ -35,7 +35,7 @@
       <div class="strip-stat robot-selector">
         <el-icon><Cpu /></el-icon>
         <div><small>机器人</small>
-          <el-select v-model="selectedRobotId" size="small" aria-label="选择机器人">
+          <el-select :model-value="selectedRobotId" @change="router.replace({query:{...currentRoute.query, robotId:$event}})" size="small" aria-label="选择机器人">
             <el-option v-for="robot in robotStore.robots" :key="robot.id" :label="robot.name" :value="robot.id" />
           </el-select>
         </div>
@@ -120,7 +120,7 @@
               <dl class="metric-list">
                 <dt>定位状态</dt><dd :class="localizationTone">{{ localizationLabel }}</dd>
                 <dt>定位置信度</dt><dd class="muted">未上报</dd>
-                <dt>建图状态</dt><dd>{{ liveId ? (liveState?.health.launches?.map(l => l.mode).join('，') || '未识别') : mappingStatusLabel(selectedRobot.telemetry?.mappingStatus) }}</dd>
+                <dt>{{ liveId ? '运行入口' : '建图状态' }}</dt><dd>{{ liveId ? (liveState?.health.launches?.map(l => l.mode).join('，') || '未识别') : mappingStatusLabel(selectedRobot.telemetry?.mappingStatus) }}</dd>
                 <dt>坐标系</dt><dd>{{ selectedRobot.telemetry?.pose?.frame || 'map' }}</dd>
               </dl>
             </div>
@@ -131,13 +131,13 @@
       </aside>
     </div>
 
-    <el-card v-else shadow="never"><div class="empty-hint">暂无机器人数据</div></el-card>
+    <el-card v-else shadow="never"><div class="empty-hint">{{ targetId ? '未找到指定机器人，请核对设备编号' : '暂无机器人数据' }}</div></el-card>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   Aim,
   ArrowRight,
@@ -177,6 +177,8 @@ const routeStore = useRouteStore()
 const alarmStore = useAlarmStore()
 
 const auth = useAuthStore()
+const currentRoute = useRoute()
+const targetId = computed(() => typeof currentRoute.query.robotId === 'string' ? currentRoute.query.robotId : '')
 const selectedRobotId = ref('')
 const followRobot = ref(false)
 const mapRef = ref<{ recenter: () => void } | null>(null)
@@ -184,7 +186,7 @@ const canvasShellRef = ref<HTMLElement | null>(null)
 const heartbeatStatus = ref<RobotHeartbeatStatus>()
 const heartbeatLoading = ref(false)
 const selectedRobot = computed(() => {
-  return robotStore.robots.find(robot => robot.id === selectedRobotId.value) ?? robotStore.robots[0]
+  return robotStore.robots.find(robot => robot.id === selectedRobotId.value)
 })
 
 const bridgeOnline = computed(() => heartbeatStatus.value?.online === true)
@@ -331,7 +333,11 @@ const velocityLabel = computed(() => {
   return velocity == null ? '未上报' : `${velocity.toFixed(2)} m/s`
 })
 
-watch(() => robotStore.robots, robots => {
+watch([() => robotStore.robots, targetId], ([robots, id]) => {
+  if (id) {
+    selectedRobotId.value = robots.some(robot => robot.id === id) ? id : ''
+    return
+  }
   if (!robots.length) selectedRobotId.value = ''
   else if (!robots.some(robot => robot.id === selectedRobotId.value)) selectedRobotId.value = robots[0].id
 }, { immediate: true, deep: true })

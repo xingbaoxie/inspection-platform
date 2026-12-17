@@ -56,7 +56,7 @@ setupRouterGuards(router)
 app.use(router)
 router.afterEach((to) => {
   if (to.name !== 'Routes' && to.matched.some((record) => record.meta.requiresAuth) && authStore.isLoggedIn) {
-    void loadRouteData(to.name, to.params).catch(() => {})
+    void loadRouteData(to.name, to.params, typeof to.query.robotId === 'string' ? to.query.robotId : undefined).catch(() => {})
   }
 })
 

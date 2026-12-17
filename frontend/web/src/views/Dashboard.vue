@@ -135,11 +135,12 @@
           <tbody>
             <tr v-for="row in robots" :key="row.robot.id">
               <td>
-                <strong>{{ row.robot.name }}</strong>
+                <router-link v-if="can('page:robots') && can('robot:manage')" :to="{name:'Robots',query:{robotId:row.robot.id}}">{{ row.robot.name }}</router-link>
+                <strong v-else>{{ row.robot.name }}</strong>
               </td>
               <td>
                 <el-tag :type="row.problem ? 'danger' : row.online ? 'success' : 'info'" size="small">{{
-                  row.problem || (row.busy ? '执行中' : row.online ? '在线 · 空闲' : '未知')
+                  row.problem || (row.busy ? '执行中' : row.online ? '在线' : '未知')
                 }}</el-tag>
               </td>
               <td data-label="电池电压">{{ voltages[row.robot.id] || '—' }}</td>
@@ -185,6 +186,7 @@ import ChartCard from '@/components/ChartCard.vue'
 import DashboardResults from '@/components/DashboardResults.vue'
 import { resourcesApi } from '@/api/resources'
 import { http } from '@/api/http'
+import { robotProblem, liveProblem, voltage } from '@/utils/robotHealth'
 import { supportsRobotLive } from '@/utils/robotHeartbeatStatus'
 import type { LiveState } from '@/composables/useRobotLive'
 import { usePermission } from '@/composables/usePermission'
@@ -209,6 +211,7 @@ const errors = ref<string[]>([])
 const updated = ref(0)
 const loading = ref(false)
 const resultsVersion = ref(0)
+const liveIssues = ref<Record<string, string>>({})
 const voltages = ref<Record<string, string>>({})
 const days = computed(() => weekDays(updated.value || Date.now()))
 const day = computed(() => days.value[6]!)
@@ -254,18 +257,8 @@ const robots = computed(() =>
       const task = active.value.find((t) => t.robotId === robot.id)
       const busy = !!task || robot.status === 'BUSY'
       const telemetry = robot.telemetry
-      const disconnected = !online || telemetry?.bridgeReachable === false
-      const problem = !online
-        ? '离线'
-        : disconnected
-        ? '通信异常'
-        : (telemetry?.lastScanAgeSec ?? 0) > 15
-        ? '雷达数据滞后'
-        : telemetry?.patrolState === 'failed'
-        ? '巡检异常'
-        : busy && telemetry?.nav2Status === 'not_running'
-        ? '导航未启动'
-        : ''
+      const disconnected = !online || (!supportsRobotLive(h?.softwareVersion) && telemetry?.bridgeReachable === false)
+      const problem = robotProblem(robot, h, liveIssues.value[robot.id], busy)
       return {
         robot,
         online,
@@ -305,7 +298,9 @@ const stats = computed(() => {
       color: '#5369da',
       value: counts ? counts.onlineRobots + ' / ' + counts.robots : '—',
       note: '异常 ' + (counts ? unhealthy.value.length : '—') + ' 台',
-      path: can('page:monitor') ? '/monitor' : '',
+      path: can('page:robots') && can('robot:manage')
+        ? '/robots'
+        : can('page:monitor') ? '/monitor' : '',
     },
     {
       label: '未确认告警',
@@ -347,7 +342,9 @@ const risks = computed(() => {
       label: '设备异常',
       text: row.robot.name + ' · ' + row.problem,
       urgent: true,
-      path: can('page:monitor') ? '/monitor' : '',
+      path: can('page:robots') && can('robot:manage')
+        ? '/robots?status=ABNORMAL&robotId=' + encodeURIComponent(row.robot.id)
+        : can('page:monitor') ? '/monitor?robotId=' + encodeURIComponent(row.robot.id) : '',
     })
   for (const t of failedToday.value)
     items.push({ id: t.id, label: TASK_STATUS_LABELS[t.status], text: t.name, urgent: true, path: taskPath(t) })
@@ -411,6 +408,7 @@ let disposed = false
 let queued = false
 const revisions = new Map<string, string>()
 async function loadVoltage() {
+  const issues: Record<string, string> = {}
   const readings: Record<string, string> = {}
   if (can('robot:manage'))
     await Promise.all(
@@ -421,15 +419,15 @@ async function loadVoltage() {
             '/robots/' + encodeURIComponent(robot.id) + '/live?known=' + (revisions.get(robot.id) ?? '')
           )
           revisions.set(robot.id, data.revision)
-          const battery = data.health.battery
-          if (battery && battery.millivolts > 0)
-            readings[robot.id] =
-              (battery.millivolts / 1000).toFixed(2) + ' V' + (battery.ageMs > 3000 ? '（采样滞后）' : '')
+          issues[robot.id] = liveProblem(data)
+          readings[robot.id] = voltage(data)
         } catch {
+          issues[robot.id] = '实时接口中断'
           revisions.delete(robot.id)
         }
       })
     )
+  liveIssues.value = issues
   voltages.value = readings
 }
 async function refresh() {

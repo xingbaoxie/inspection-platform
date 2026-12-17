@@ -200,8 +200,8 @@ export const useTaskStore = defineStore('task', () => {
     void resourcesApi.dispatchTask(id).then(updateLocalTask)
   }
 
-  function getActiveTask() {
-    return tasks.value.find((t) =>
+  function getActiveTask(robotId?: string) {
+    return tasks.value.find((t) => (!robotId || t.robotId === robotId) &&
       ['DISPATCHED', 'STARTING', 'WAITING_LOCAL_CONFIRM', 'RUNNING', 'PAUSING', 'PAUSED', 'RESUMING', 'CANCELLING', 'TAKEOVER_PENDING', 'MANUAL_TAKEOVER', 'DISCONNECTED', 'RECOVERING'].includes(statusOf(t)),
     )
   }

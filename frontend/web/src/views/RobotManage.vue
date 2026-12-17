@@ -1,799 +1,1196 @@
 <template>
-  <div class="robot-page">
-    <PageHeader
-      title="机器人管理"
-      description="机器人资产与运行状态管理"
-      :breadcrumbs="[{ label: '资产感知' }, { label: '机器人管理' }]"
-    >
+  <div class="fleet">
+    <PageHeader title="机器人管理" :breadcrumbs="[{ label: '基础资源' }, { label: '机器人管理' }]">
       <template #actions>
-        <el-button type="primary" @click="router.push('/robots/status')">
-          查看在线状态
-        </el-button>
-      </template>
-    </PageHeader>
-
-    <el-card shadow="never" class="workspace-card">
-      <div class="robot-workspace">
-        <aside class="robot-nav">
-          <el-input v-model="robotKeyword" size="small" placeholder="搜索机器人" clearable class="nav-search">
-            <template #prefix>
-              <el-icon><Search /></el-icon>
-            </template>
-          </el-input>
-          <div class="nav-list">
-            <button
-              v-for="item in filteredRobots"
-              :key="item.id"
-              type="button"
-              class="nav-item"
-              :class="{ active: selectedRobotId === item.id }"
-              @click="selectedRobotId = item.id"
-            >
-              <span class="nav-dot" :class="robotDotClass(item)" />
-              <span class="nav-body">
-                <span class="nav-name">{{ item.name }}</span>
-              </span>
-            </button>
-            <div v-if="!filteredRobots.length" class="nav-empty">无匹配机器人</div>
+        <el-button :icon="List" @click="router.push('/robots/status')">全部设备心跳</el-button>
+      </template></PageHeader
+    >
+    <div class="picker" v-if="!loading && (store.total > 1 || abnormal || (requested && !robot))">
+      <el-tag v-if="abnormal" type="warning">{{ requested ? '异常设备复核' : '异常设备筛选' }}</el-tag>
+      <el-select
+        v-if="store.total > 1"
+        filterable
+        aria-label="选择机器人"
+        :model-value="robot?.id"
+        placeholder="搜索当前页设备"
+        @change="choose"
+      >
+        <el-option
+          v-for="item in candidates"
+          :key="item.id"
+          :value="item.id"
+          :label="item.name + ' · ' + item.serialNo"
+        />
+      </el-select>
+      <el-button v-if="abnormal || (requested && !robot)" @click="router.replace('/robots')"
+        >显示全部设备</el-button
+      >
+      <ListPagination :total="store.total" :page="page" @change="changePage" />
+    </div>
+    <el-skeleton v-if="loading" :rows="6" animated />
+    <el-empty
+      v-else-if="!robot"
+      :description="loadError || (requested ? '未找到指定机器人' : abnormal ? '当前页没有异常设备' : '暂无机器人')"
+    />
+    <template v-else>
+      <section class="identity" :class="{ illustrated: modern, 'robot-banner': modern }">
+        <img v-if="modern" class="rover" src="@/assets/inspection-rover.svg" alt="" />
+        <div class="bar">
+          <div class="name">
+            <div class="device">
+              <h2>{{ robot.name }}</h2>
+              <p>{{ robot.model }}<i></i>{{ robot.serialNo || '序列号未登记' }}</p>
+            </div>
           </div>
-          <ListPagination :total="robotStore.total" :page="robotPage" @change="loadRobotPage" />
-        </aside>
-
-        <main class="robot-main">
-          <template v-if="robot">
-            <div class="robot-toolbar">
-              <div class="toolbar-info">
-                <h3>{{ robot.name }}</h3>
-                <p>{{ robot.model }} · {{ robot.serialNo || '序列号未登记' }}</p>
-              </div>
-              <div class="toolbar-tags">
-                <el-tag size="small" effect="light" :type="statusType(robot.status)">{{ platformStatusLabel(robot.status) }}</el-tag>
-                <el-tag size="small" effect="plain" :type="heartbeatTagType">{{ heartbeatConnectionLabel }}</el-tag>
-              </div>
-              <div class="toolbar-actions">
-              </div>
+          <div class="tags">
+            <el-tag :type="heartbeat ? heartbeatVisual(heartbeat) : 'info'">{{
+              heartbeat
+                ? heartbeat.online
+                  ? '心跳在线'
+                  : connectionLabel(heartbeat.connectionStatus)
+                : heartbeatError || '查询心跳中'
+            }}</el-tag>
+            <el-tag v-if="modern" :type="live ? 'success' : liveError ? 'danger' : 'info'">{{
+              live ? '实时接口可达' : liveError ? '实时接口' + liveError : '正在连接'
+            }}</el-tag>
+          </div>
+        </div>
+        <div class="metrics" v-if="modern">
+          <div v-for="item in metrics" :key="item.label">
+            <div>
+              <span
+                ><el-icon><component :is="item.icon" /></el-icon>{{ item.label }}</span
+              ><strong>{{ item.value }}</strong>
             </div>
-
-            <div class="status-grid">
-              <div class="status-tile">
-                <span class="dot" :class="heartbeatDotClass" />
-                <div>
-                  <div class="tile-title">Bridge</div>
-                  <div class="tile-value">{{ heartbeatConnectionLabel }}</div>
-                </div>
-              </div>
-              <div class="status-tile">
-                <span class="dot" :class="nav2DotClass" />
-                <div>
-                  <div class="tile-title">Nav2</div>
-                  <div class="tile-value">{{ nav2StatusLabel(robot.telemetry?.nav2Status) }}</div>
-                </div>
-              </div>
-              <div class="status-tile">
-                <span class="dot" :class="patrolDotClass" />
-                <div>
-                  <div class="tile-title">巡逻</div>
-                  <div class="tile-value">{{ patrolStateLabel(robot.telemetry?.patrolState) }}</div>
-                </div>
-              </div>
-              <div class="status-tile">
-                <span class="dot" :class="platformDotClass" />
-                <div>
-                  <div class="tile-title">平台</div>
-                  <div class="tile-value">{{ platformStatusLabel(robot.status) }}</div>
-                </div>
-              </div>
-            </div>
-
-            <el-card shadow="never" class="detail-card">
-              <template #header>
-                <span class="table-title">设备详情</span>
-              </template>
-              <el-descriptions :column="2" border size="small">
-                <el-descriptions-item label="名称">{{ robot.name }}</el-descriptions-item>
-                <el-descriptions-item label="型号">{{ robot.model }}</el-descriptions-item>
-                <el-descriptions-item label="序列号">{{ robot.serialNo }}</el-descriptions-item>
-                <el-descriptions-item label="系统模式">{{ robot.telemetry?.systemMode || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="建图状态">{{ mappingStatusLabel(robot.telemetry?.mappingStatus) }}</el-descriptions-item>
-                <el-descriptions-item label="CAN 状态">{{ robot.telemetry?.canStatus || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="底盘状态">{{ robot.telemetry?.zlacStatus || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="里程计">{{ sensorFreshness(robot.telemetry?.lastOdomAgeSec) }}</el-descriptions-item>
-                <el-descriptions-item label="雷达">{{ sensorFreshness(robot.telemetry?.lastScanAgeSec) }}</el-descriptions-item>
-                <el-descriptions-item label="位姿" :span="2">
-                  <span v-if="robot.telemetry?.pose">
-                    x={{ robot.telemetry.pose.x.toFixed(2) }},
-                    y={{ robot.telemetry.pose.y.toFixed(2) }},
-                    yaw={{ robot.telemetry.pose.yaw.toFixed(2) }}
-                  </span>
-                  <span v-else>-</span>
-                </el-descriptions-item>
-                <el-descriptions-item label="心跳协议">{{ heartbeatStatus?.protocolVersion || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="最近心跳">{{ fmt(heartbeatStatus?.lastHeartbeatAt) }}</el-descriptions-item>
-                <el-descriptions-item label="Bridge 诊断" :span="2">{{ heartbeatStatus?.diagnosticSummary || '-' }}</el-descriptions-item>
-              </el-descriptions>
-            </el-card>
-
-            <el-card shadow="never" class="detail-card capability-card">
-              <template #header>
-                <span class="table-title">本地确认启动策略</span>
-              </template>
-              <el-descriptions :column="2" border size="small">
-                <el-descriptions-item label="设备支持">
-                  <el-tag :type="reportedLocalConfirmStart ? 'success' : 'info'" size="small">
-                    {{ reportedLocalConfirmStart ? '已支持本地确认启动' : '未上报支持' }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="协议兼容">
-                  <el-tag :type="localConfirmProtocolCompatible ? 'success' : 'danger'" size="small">
-                    {{ localConfirmProtocolCompatible ? '兼容' : '不兼容' }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="当前就绪">
-                  <el-tag :type="localConfirmStartReady ? 'success' : 'warning'" size="small">
-                    {{ localConfirmStartReady ? '可接收任务' : '当前不可用' }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="管理员审批">
-                  <el-switch
-                    :model-value="localConfirmStartEnabled"
-                    :loading="policySaving"
-                    :disabled="policySwitchDisabled"
-                    inline-prompt
-                    active-text="启用"
-                    inactive-text="停用"
-                    @change="updateLocalConfirmPolicy"
-                  />
-                </el-descriptions-item>
-                <el-descriptions-item label="最终有效能力">
-                  <el-tag :type="effectiveLocalConfirmStart ? 'success' : 'danger'" size="small">
-                    {{ effectiveLocalConfirmStart ? '允许本地确认启动' : '不允许' }}
-                  </el-tag>
-                </el-descriptions-item>
-                <el-descriptions-item label="协议版本">{{ heartbeatStatus?.localConfirmProtocolVersion || '-' }}</el-descriptions-item>
-                <el-descriptions-item label="能力上报时间">{{ fmt(heartbeatStatus?.capabilityReportedAt) }}</el-descriptions-item>
-                <el-descriptions-item label="状态说明" :span="2">
-                  <span :class="['capability-reason', { ready: !localConfirmStatusReason }]">
-                    {{ localConfirmStatusReason || '设备、协议、审批和当前 readiness 均满足要求' }}
-                  </span>
-                </el-descriptions-item>
-              </el-descriptions>
-            </el-card>
-
-            <el-card shadow="never" class="detail-card location-card">
-              <template #header>
-                <div class="location-head">
-                  <span class="table-title">GPS 位置与轨迹</span>
-                  <div class="location-actions">
-                    <el-switch v-model="followRobot" inline-prompt active-text="跟随" inactive-text="跟随" />
-                    <el-button size="small" plain @click="fitMapToRobot">定位机器人</el-button>
-                    <el-button size="small" plain :disabled="!trackPoints.length" @click="fitMapToTrack">定位轨迹</el-button>
-                  </div>
-                </div>
-              </template>
-              <div class="location-meta" v-if="selectedRobotLocation">
-                <el-tag size="small" :type="selectedRobotLocation.realtime ? 'success' : 'warning'" effect="plain">
-                  {{ locationModeLabel(selectedRobotLocation) }}
-                </el-tag>
-                <span v-if="selectedRobotLocation.gnssFix">
-                  {{ GNSS_FIX_TYPE_LABELS[selectedRobotLocation.gnssFix.fixType] }}
-                  · 卫星 {{ selectedRobotLocation.gnssFix.satellites ?? '-' }}
-                  · HDOP {{ selectedRobotLocation.gnssFix.hdop ?? '-' }}
-                </span>
-              </div>
-              <div class="track-toolbar">
-                <el-input
-                  v-model="trackExecutionId"
-                  class="execution-filter"
-                  clearable
-                  size="small"
-                  placeholder="执行 ID（可选）"
-                />
-                <el-date-picker
-                  v-model="trackRange"
-                  type="datetimerange"
-                  range-separator="至"
-                  start-placeholder="开始时间"
-                  end-placeholder="结束时间"
-                  size="small"
-                />
-                <el-button size="small" type="primary" :loading="trackLoading" @click="queryTrack">查询轨迹</el-button>
-                <el-button size="small" plain @click="clearTrack">清除</el-button>
-              </div>
-              <div class="location-map">
-                <Map2D
-                  v-if="mapCenter"
-                  ref="mapRef"
-                  :center="mapCenter"
-                  :fallback-center="mapCenter"
-                  :robot-location="selectedRobotLocation"
-                  :robot-label="robot.name"
-                  :track-points="trackPoints"
-                  :show-track="trackPoints.length > 0"
-                  :follow-robot="followRobot"
-                />
-                <el-empty v-else description="等待机器人定位或轨迹数据" />
-              </div>
-            </el-card>
-          </template>
-          <el-empty v-else description="请选择或添加机器人设备" :image-size="80" />
-        </main>
+          </div>
+        </div>
+      </section>
+      <el-alert
+        v-for="reason in warnings"
+        :key="reason"
+        :title="reason"
+        type="warning"
+        show-icon
+        :closable="false"
+      />
+      <div class="bar toolbar">
+        <div class="views" role="group" aria-label="机器人信息">
+          <button type="button" v-for="name in tabs" :key="name" :aria-pressed="tab === name" @click="tab = name">
+            {{ name }}
+          </button>
+        </div>
+        <div class="links">
+          <router-link
+            v-for="link in links"
+            :key="link.path"
+            :to="{ path: link.path, query: { robotId: robot.id } }"
+            ><el-icon><component :is="link.icon" /></el-icon>{{ link.title
+            }}<el-icon class="jump"><TopRight /></el-icon
+          ></router-link>
+        </div>
       </div>
-    </el-card>
-
+      <div class="panels" v-if="tab === tabs[0]">
+        <article>
+          <h3>
+            <el-icon><Odometer /></el-icon>传感器与供电<small v-if="live">更新于 {{ time(updated) }}</small>
+          </h3>
+          <template v-if="modern">
+            <RobotSensors v-if="live" :live="live" :elapsed="elapsed" />
+            <el-result v-else-if="liveError" icon="warning" :title="'实时接口' + liveError"
+              ><template #extra><el-button @click="retryLive">重新连接</el-button></template></el-result
+            >
+            <el-skeleton v-else :rows="5" animated />
+          </template>
+          <dl v-else-if="legacy">
+            <div v-for="[k, v] in legacyRows" :key="k">
+              <dt>{{ k }}</dt>
+              <dd>{{ v }}</dd>
+            </div>
+          </dl>
+          <p v-else>{{ heartbeatError ? '暂时无法识别设备能力' : '等待设备上报能力' }}</p>
+        </article>
+        <article>
+          <h3>
+            <el-icon><Position /></el-icon>导航与定位<small v-if="op" class="session" :class="{ ready: op.ready }"
+              >会话{{ op.ready ? '已就绪' : '未就绪' }}</small
+            >
+          </h3>
+          <dl v-if="modern">
+            <div>
+              <dt>会话地图</dt>
+              <dd>{{ map?.displayName || map?.name || (op ? '未加载' : opFallback) }}</dd>
+            </div>
+            <div>
+              <dt>地图校验</dt>
+              <dd :class="{ warn: match === false }">
+                <el-icon v-if="match" class="verified"><CircleCheckFilled /></el-icon>
+                {{ match === undefined ? '暂无法核对' : match ? '与会话一致' : '版本或栅格不一致' }}
+              </dd>
+            </div>
+            <div>
+              <dt>Nav2 核心节点</dt>
+              <dd>
+                <span class="segments" v-if="nav" aria-hidden="true"
+                  ><i v-for="n in nodes" :key="n" :class="{ active: nav.lifecycle[n] === 'active' }"></i></span
+                >{{ nav ? activeCount + ' / 4 活跃' : liveFallback }}
+              </dd>
+            </div>
+            <div>
+              <dt>地图位姿</dt>
+              <dd>{{ poseLabel }}</dd>
+            </div>
+            <div>
+              <dt>定位诊断</dt>
+              <dd>{{ localization }}</dd>
+            </div>
+          </dl>
+          <dl v-else-if="legacy">
+            <div>
+              <dt>系统模式</dt>
+              <dd>{{ robot.telemetry?.systemMode || '未上报' }}</dd>
+            </div>
+            <div>
+              <dt>建图状态</dt>
+              <dd>{{ mappingStatusLabel(robot.telemetry?.mappingStatus) }}</dd>
+            </div>
+            <div>
+              <dt>导航状态</dt>
+              <dd>{{ nav2StatusLabel(robot.telemetry?.nav2Status) }}</dd>
+            </div>
+            <div>
+              <dt>巡检状态</dt>
+              <dd>{{ patrolStateLabel(robot.telemetry?.patrolState) }}</dd>
+            </div>
+            <div v-if="robot.telemetry?.pose">
+              <dt>位姿</dt>
+              <dd>
+                {{ robot.telemetry.pose.x.toFixed(2) }} m，{{ robot.telemetry.pose.y.toFixed(2) }} m，{{
+                  robot.telemetry.pose.yaw.toFixed(2)
+                }}
+                rad
+              </dd>
+            </div>
+          </dl>
+          <p v-else>等待设备上报能力</p>
+        </article>
+        <article class="wide footer">
+          <span
+            ><el-icon><Timer /></el-icon>最近心跳<b>{{ date(heartbeat?.lastHeartbeatAt) }}</b></span
+          >
+          <span v-if="can('task:view')"
+            ><el-icon><Tickets /></el-icon>平台活动任务<b>{{
+              task?.name || (taskError ? '查询失败' : tasks ? '暂无' : '查询中')
+            }}</b></span
+          >
+          <el-button type="primary" :icon="Refresh" @click="refresh">刷新状态</el-button>
+        </article>
+      </div>
+      <div v-else-if="tab === tabs[1]" class="panels">
+        <article>
+          <h3>
+            <el-icon><Connection /></el-icon>连接链路<el-button
+              style="margin-left: auto"
+              link
+              type="primary"
+              :icon="Refresh"
+              @click="refresh"
+              >重新查询</el-button
+            >
+          </h3>
+          <dl>
+            <div>
+              <dt>小车 → Bridge</dt>
+              <dd>
+                {{ heartbeat ? connectionLabel(heartbeat.connectionStatus) : heartbeatError || '查询中' }} ·
+                {{ time(heartbeat?.lastHeartbeatAt) }}
+              </dd>
+            </div>
+            <div v-if="modern">
+              <dt>平台 → 实时接口</dt>
+              <dd>{{ live ? '可达' : liveFallback }} · {{ time(updated) }}</dd>
+            </div>
+            <div v-if="modern">
+              <dt>平台 → 作业接口</dt>
+              <dd>{{ op ? '可达' : opFallback }} · {{ time(opTime) }}</dd>
+            </div>
+            <div>
+              <dt>平台标识</dt>
+              <dd>{{ robot.id }}</dd>
+            </div>
+            <template v-if="role === 'ADMIN' && modern"
+              ><div>
+                <dt>车端标识</dt>
+                <dd>{{ connection?.deviceId || connectionError || '查询中' }}</dd>
+              </div>
+              <div>
+                <dt>实时服务地址</dt>
+                <dd>{{ connection?.host || connectionError || (connection ? '未配置' : '查询中') }}</dd>
+              </div></template
+            >
+          </dl>
+          <p>时间为最近一次心跳或接口读取成功时间。</p>
+        </article>
+        <article>
+          <h3>
+            <el-icon><DocumentChecked /></el-icon>协议与会话
+          </h3>
+          <dl>
+            <div>
+              <dt>心跳来源</dt>
+              <dd>{{ heartbeat?.source.name || '未知' }}</dd>
+            </div>
+            <div>
+              <dt>车端版本</dt>
+              <dd>{{ heartbeat?.softwareVersion || '未上报' }}</dd>
+            </div>
+            <div>
+              <dt>心跳协议</dt>
+              <dd>{{ heartbeat?.protocolVersion || '未上报' }}</dd>
+            </div>
+            <div>
+              <dt>心跳原始状态</dt>
+              <dd>{{ heartbeat?.robotState || '未上报' }}</dd>
+            </div>
+            <div v-if="modern">
+              <dt>作业模式</dt>
+              <dd>{{ op?.mode || opFallback }}</dd>
+            </div>
+            <div v-if="op?.lastOperation">
+              <dt>最近操作</dt>
+              <dd>{{ op.lastOperation.kind }} · {{ op.lastOperation.state }} {{ op.lastOperation.reason }}</dd>
+            </div>
+          </dl>
+          <p>作业状态以车端会话为准，心跳只用于判断连接。</p>
+        </article>
+        <template v-if="live"
+          ><article>
+            <h3>
+              <el-icon><Odometer /></el-icon>话题与数据时效
+            </h3>
+            <RobotSensors :live="live" :elapsed="elapsed" technical />
+          </article>
+          <article>
+            <h3>
+              <el-icon><Cpu /></el-icon>进程与定位
+            </h3>
+            <dl>
+              <div v-for="d in live.health.launches" :key="d.pid">
+                <dt>运行入口</dt>
+                <dd>{{ d.mode }} · PID {{ d.pid }}</dd>
+              </div>
+              <div v-for="d in live.health.drivers" :key="d.pid">
+                <dt>{{ d.role }}</dt>
+                <dd>{{ d.launch }} · PID {{ d.pid }}</dd>
+              </div>
+              <div>
+                <dt>最近 AMCL</dt>
+                <dd>{{ nav?.amclStamp ? date(nav.amclStamp * 1000) : '未上报' }}</dd>
+              </div>
+              <div>
+                <dt>TF 数据时效</dt>
+                <dd>{{ live.pose ? ageLabel(live.pose.ageSec * 1000 + elapsed) : '未收到有效位姿' }}</dd>
+              </div>
+              <div v-for="(state, name) in nav?.lifecycle" :key="name">
+                <dt>{{ name }}</dt>
+                <dd>{{ state }}</dd>
+              </div>
+            </dl>
+          </article></template
+        >
+      </div>
+      <div class="panels" v-else>
+        <article>
+          <h3>
+            <el-icon><Tickets /></el-icon>设备档案
+          </h3>
+          <dl>
+            <div>
+              <dt>设备名称</dt>
+              <dd>{{ robot.name }}</dd>
+            </div>
+            <div>
+              <dt>型号</dt>
+              <dd>{{ robot.model }}</dd>
+            </div>
+            <div>
+              <dt>序列号</dt>
+              <dd>{{ robot.serialNo }}</dd>
+            </div>
+            <div>
+              <dt>平台标识</dt>
+              <dd>{{ robot.id }}</dd>
+            </div>
+            <div v-if="modern">
+              <dt>定位来源</dt>
+              <dd>室内地图 · map</dd>
+            </div>
+          </dl>
+        </article>
+        <article>
+          <h3>
+            <el-icon><Setting /></el-icon>启动策略
+          </h3>
+          <RobotPolicy :key="robot.id" :robot="robot" :heartbeat-status="heartbeat" />
+        </article>
+      </div>
+      <RobotGps v-if="legacy && tab === tabs[0] && visible" :key="robot.id" :robot="robot" />
+    </template>
   </div>
 </template>
-
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import {
+  Monitor,
+  MapLocation,
+  Calendar,
+  TopRight,
+  Timer,
+  Tickets,
+  CircleCheckFilled,
+  Setting,
+  Cpu,
+  List,
+  Refresh,
+  Odometer,
+  Position,
+  Compass,
+  Connection,
+  Lightning,
+  DocumentChecked,
+} from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
+import RobotPolicy from '@/components/RobotPolicy.vue'
+import RobotSensors from '@/components/RobotSensors.vue'
+import RobotGps from '@/components/RobotGps.vue'
 import ListPagination from '@/components/ListPagination.vue'
-import Map2D from '@/components/Map2D.vue'
-import { resourcesApi } from '@/api/resources'
 import { useRobotStore } from '@/stores/robot'
-import { useRobotLocationStore } from '@/stores/robotLocation'
-import type { Robot } from '@/types'
-import type { RobotLocation, RobotTrackPoint } from '@/types/robotLocation'
-import { GNSS_FIX_TYPE_LABELS, locationModeLabel, locationLatLng, trackPointLatLng } from '@/utils/robotLocation'
+import { usePermission } from '@/composables/usePermission'
+import { useRobotRead, useSampleAge, useVisiblePage } from '@/composables/useRobotRead'
+import { useRobotLive, type LiveState } from '@/composables/useRobotLive'
+import { http } from '@/api/http'
+import { resourcesApi } from '@/api/resources'
 import type { RobotHeartbeatStatus } from '@/types/robotHeartbeat'
 import {
-  mappingStatusLabel,
-  nav2StatusLabel,
-  patrolStateLabel,
-  PLATFORM_STATUS_LABELS,
-  sensorFreshness,
-} from '@/utils/robotStatus'
-import { connectionLabel, heartbeatVisual } from '@/utils/robotHeartbeatStatus'
+  connectionLabel,
+  heartbeatVisual,
+  offlineReasonLabel,
+  supportsRobotLive,
+} from '@/utils/robotHeartbeatStatus'
+import { sensorFreshness, mappingStatusLabel, nav2StatusLabel, patrolStateLabel } from '@/utils/robotStatus'
+import {
+  ageLabel,
+  liveProblem,
+  mapMatch,
+  modes,
+  nodes,
+  robotProblem,
+  sensorRows,
+  voltage,
+  type OperationStatus,
+} from '@/utils/robotHealth'
 
-const robotStore = useRobotStore()
-const locationStore = useRobotLocationStore()
-const router = useRouter()
-const route = useRoute()
-
-const selectedRobotId = ref('')
-const robotPage = ref(0)
-const robotKeyword = ref('')
-const robotStatusFilter = computed(() => queryText(route.query.status))
-const heartbeatStatus = ref<RobotHeartbeatStatus>()
-const heartbeatLoading = ref(false)
-const heartbeatLoadFailed = ref(false)
-const policySaving = ref(false)
-const mapRef = ref<InstanceType<typeof Map2D> | null>(null)
-const followRobot = ref(false)
-const trackLoading = ref(false)
-const trackExecutionId = ref('')
-const trackRange = ref<[Date, Date] | null>(null)
-const trackPoints = ref<RobotTrackPoint[]>([])
-
-function defaultTrackRange(): [Date, Date] {
-  const end = new Date()
-  const start = new Date(end.getTime() - 60 * 60 * 1000)
-  return [start, end]
-}
-
-function loadRobotPage(page: number) {
-  robotPage.value = page
-  void robotStore.load({ page, size: 20 })
-}
-
-const robot = computed(() => robotStore.getRobotById(selectedRobotId.value))
-const selectedRobotLocation = computed<RobotLocation | null>(() => {
-  const robotId = selectedRobotId.value
-  return robotId ? locationStore.getLocation(robotId) ?? null : null
-})
-const mapCenter = computed(() => {
-  const point = trackPoints.value[0]
-  return locationLatLng(selectedRobotLocation.value) ?? (point ? trackPointLatLng(point) : null)
-})
-
-const filteredRobots = computed(() => {
-  const q = robotKeyword.value.trim().toLowerCase()
-  let list = robotStore.robots
-  if (robotStatusFilter.value === 'ABNORMAL') {
-    list = list.filter((item) => item.status === 'OFFLINE' || item.telemetry?.bridgeReachable === false || (item.telemetry?.lastScanAgeSec ?? 0) > 15 || item.telemetry?.patrolState === 'failed' || item.telemetry?.nav2Status === 'not_running' && item.status === 'BUSY')
-  }
-  if (!q) return list
-  return list.filter(
-    (item) => item.name.toLowerCase().includes(q) || item.model.toLowerCase().includes(q) || item.serialNo.toLowerCase().includes(q),
-  )
-})
-
-function queryText(value: unknown) {
-  if (Array.isArray(value)) return value.length ? String(value[0] ?? '') : ''
-  return typeof value === 'string' ? value : ''
-}
-
-watch(
-  () => robotStore.robots.map((item) => item.id),
-  (ids) => {
-    if (!ids.includes(selectedRobotId.value)) selectedRobotId.value = ids[0] ?? ''
-  },
-  { immediate: true },
+const store = useRobotStore(),
+  route = useRoute(),
+  router = useRouter()
+const { can, role } = usePermission()
+const tabs = ['运行概况', '接入诊断', '设备与策略']
+const tab = ref('运行概况')
+const page = ref(0),
+  loading = ref(true),
+  loadError = ref(''),
+  matches = ref<string[]>([])
+const visible = useVisiblePage()
+const requested = computed(() => (typeof route.query.robotId === 'string' ? route.query.robotId : ''))
+const abnormal = computed(() => route.query.status === 'ABNORMAL')
+const candidates = computed(() =>
+  store.robots.filter((r) => !abnormal.value || requested.value === r.id || matches.value.includes(r.id))
 )
-
-watch(
-  () => filteredRobots.value.map((item) => item.id),
-  (ids) => {
-    if (!ids.includes(selectedRobotId.value)) selectedRobotId.value = ids[0] ?? ''
-  },
-  { immediate: true },
+const robot = computed(() =>
+  loading.value || loadError.value
+    ? undefined
+    : requested.value
+    ? store.getRobotById(requested.value)
+    : candidates.value[0]
 )
-
-let heartbeatRequestId = 0
-
-watch(selectedRobotId, (robotId, previousRobotId) => {
-  void loadHeartbeatStatus(robotId)
-  if (previousRobotId) locationStore.clearTrack(previousRobotId)
-  trackPoints.value = []
-  trackExecutionId.value = ''
-  followRobot.value = false
-  trackRange.value = defaultTrackRange()
-  locationStore.stopPolling()
-  if (robotId) locationStore.startRobotPolling(robotId)
-}, { immediate: true })
-
-const heartbeatTagType = computed(() => {
-  if (heartbeatStatus.value) return heartbeatVisual(heartbeatStatus.value)
-  return heartbeatLoadFailed.value ? 'danger' : 'info'
-})
-
-const heartbeatConnectionLabel = computed(() => {
-  if (heartbeatLoading.value) return '查询中'
-  if (heartbeatLoadFailed.value || !heartbeatStatus.value) return '状态未知'
-  return heartbeatStatus.value.online ? '已连接' : connectionLabel(heartbeatStatus.value.connectionStatus)
-})
-
-const heartbeatDotClass = computed(() => {
-  if (heartbeatLoading.value) return 'idle'
-  if (heartbeatStatus.value?.online) return 'ok'
-  if (heartbeatLoadFailed.value) return 'bad'
-  return 'idle'
-})
-
-const reportedLocalConfirmStart = computed(() => heartbeatStatus.value?.reportedSupportsLocalConfirmStart ?? false)
-const localConfirmProtocolCompatible = computed(() => heartbeatStatus.value?.localConfirmProtocolCompatible ?? false)
-const localConfirmStartReady = computed(() => heartbeatStatus.value?.localConfirmStartReady ?? false)
-const localConfirmStartEnabled = computed(() => robot.value?.localConfirmStartEnabled ?? false)
-const effectiveLocalConfirmStart = computed(() => robot.value?.supportsLocalConfirmStart ?? false)
-const policyEnableBlockedReason = computed(() => {
-  if (!heartbeatStatus.value?.lastHeartbeatAt) return '机器人尚未完成首次有效 heartbeat，不能启用审批'
-  if (!reportedLocalConfirmStart.value) return '设备未上报支持本地确认启动，不能启用审批'
-  if (!localConfirmProtocolCompatible.value) return `协议版本 ${heartbeatStatus.value.localConfirmProtocolVersion || '-'} 不兼容，平台当前支持版本 1`
-  return ''
-})
-const localConfirmStatusReason = computed(() => {
-  if (policyEnableBlockedReason.value) return policyEnableBlockedReason.value
-  if (!localConfirmStartEnabled.value) return '管理员尚未审批启用本地确认启动'
-  if (!localConfirmStartReady.value) {
-    return heartbeatStatus.value?.localConfirmStartError
-      ? `机器人当前未就绪：${heartbeatStatus.value.localConfirmStartError}`
-      : '机器人当前未就绪'
-  }
-  return ''
-})
-const policySwitchDisabled = computed(() => policySaving.value
-  || (!localConfirmStartEnabled.value && !!policyEnableBlockedReason.value))
-
-const nav2DotClass = computed(() => (robot.value?.telemetry?.nav2Status === 'running' ? 'ok' : 'warn'))
-
-const patrolDotClass = computed(() => {
-  const state = robot.value?.telemetry?.patrolState
-  if (state === 'running') return 'ok'
-  if (state === 'failed') return 'bad'
-  return 'idle'
-})
-
-const platformDotClass = computed(() => {
-  const status = robot.value?.status
-  if (status === 'ONLINE') return 'ok'
-  if (status === 'BUSY') return 'warn'
-  if (status === 'OFFLINE') return 'bad'
-  return 'idle'
-})
-
-function robotDotClass(item: Robot) {
-  if (item.status === 'ONLINE') return 'ok'
-  if (item.status === 'BUSY') return 'warn'
-  if (item.status === 'OFFLINE') return 'bad'
-  return 'idle'
+function choose(robotId: string) {
+  void router.replace({ query: { ...route.query, robotId } })
 }
-
-
-function statusType(s: Robot['status']) {
-  return { ONLINE: 'success', BUSY: 'warning', OFFLINE: 'danger' }[s] as 'success' | 'warning' | 'danger'
+function changePage(next: number) {
+  page.value = next
+  if (requested.value) void router.replace({ query: { ...route.query, robotId: undefined } })
 }
-
-function platformStatusLabel(s: Robot['status']) {
-  return PLATFORM_STATUS_LABELS[s]
-}
-
-async function loadHeartbeatStatus(robotId: string) {
-  const requestId = ++heartbeatRequestId
-  heartbeatStatus.value = undefined
-  heartbeatLoadFailed.value = false
-  if (!robotId) return
-  heartbeatLoading.value = true
-  try {
-    const status = await resourcesApi.getRobotHeartbeatStatus(robotId)
-    if (requestId === heartbeatRequestId) heartbeatStatus.value = status
-  } catch {
-    if (requestId === heartbeatRequestId) heartbeatLoadFailed.value = true
-  } finally {
-    if (requestId === heartbeatRequestId) heartbeatLoading.value = false
-  }
-}
-
-let heartbeatPollTimer: number | undefined
-onMounted(() => {
-  heartbeatPollTimer = window.setInterval(() => void loadHeartbeatStatus(selectedRobotId.value), 15_000)
-})
-onUnmounted(() => {
-  if (heartbeatPollTimer) window.clearInterval(heartbeatPollTimer)
-  locationStore.stopPolling()
-})
-
-async function queryTrack() {
-  if (!selectedRobotId.value) return
-  trackLoading.value = true
-  try {
-    const range = trackRange.value ?? defaultTrackRange()
-    trackPoints.value = await locationStore.fetchTrack(selectedRobotId.value, {
-      start: range[0].toISOString(),
-      end: range[1].toISOString(),
-      executionId: trackExecutionId.value.trim() || undefined,
-      limit: 2000,
+watch(
+  [requested, abnormal, page],
+  async ([id, filter, index], _, cleanup) => {
+    let active = true
+    cleanup(() => {
+      active = false
     })
-    if (!trackPoints.value.length) ElMessage.info('该时间范围内暂无轨迹点')
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '轨迹查询失败')
-  } finally {
-    trackLoading.value = false
-  }
-}
-
-function clearTrack() {
-  trackPoints.value = []
-  if (selectedRobotId.value) locationStore.clearTrack(selectedRobotId.value)
-}
-
-function fitMapToRobot() {
-  mapRef.value?.fitToRobot()
-}
-
-function fitMapToTrack() {
-  mapRef.value?.fitToTrack()
-}
-
-async function updateLocalConfirmPolicy(value: string | number | boolean) {
-  const currentRobot = robot.value
-  if (!currentRobot) return
-  const enabled = Boolean(value)
-  if (enabled && policyEnableBlockedReason.value) {
-    ElMessage.warning(policyEnableBlockedReason.value)
-    return
-  }
-  if (enabled) {
+    loading.value = true
+    loadError.value = ''
     try {
-      await ElMessageBox.confirm(
-        `确认允许“${currentRobot.name}”使用机器人本地确认启动吗？`,
-        '启用本地确认启动',
-        { type: 'warning', confirmButtonText: '确认启用', cancelButtonText: '取消' },
-      )
+      const result = await resourcesApi.listRobots({ page: index, size: 20 })
+      if (!active) return
+      store.robots = result.items
+      store.total = result.total
+      if (id && !store.getRobotById(id)) {
+        const target = await resourcesApi.getRobot(id)
+        if (!active) return
+        store.applyRemoteRobot(target)
+      }
+      if (filter) {
+        const ids = (
+          await Promise.all(
+            result.items.map(async (item) => {
+              if (item.id === id) return id
+              try {
+                const h = await resourcesApi.getRobotHeartbeatStatus(item.id)
+                const issue =
+                  h.online && supportsRobotLive(h.softwareVersion)
+                    ? liveProblem(await http.get<LiveState>('/robots/' + encodeURIComponent(item.id) + '/live'))
+                    : ''
+                return robotProblem(item, h, issue) ? item.id : ''
+              } catch {
+                return item.id
+              }
+            })
+          )
+        ).filter(Boolean)
+        if (active) matches.value = ids
+      }
     } catch {
-      return
+      if (active) loadError.value = id ? '指定设备不存在或无权访问' : '设备列表加载失败'
+    } finally {
+      if (active) loading.value = false
     }
-  }
-  policySaving.value = true
-  try {
-    const updated = await resourcesApi.updateRobotLocalConfirmStartPolicy(currentRobot.id, enabled)
-    robotStore.applyRemoteRobot(updated)
-    ElMessage.success(enabled ? '已启用本地确认启动审批' : '已关闭本地确认启动审批')
-  } catch (error) {
-    ElMessage.error(error instanceof Error && error.message ? error.message : '审批策略更新失败')
-  } finally {
-    policySaving.value = false
-  }
-}
+  },
+  { immediate: true }
+)
 
-function fmt(iso?: string | null) {
-  if (!iso) return '-'
-  const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString('zh-CN', { hour12: false })
+const id = computed(() => (visible.value ? robot.value?.id || '' : ''))
+const base = (key: string) => '/robots/' + encodeURIComponent(key)
+const hb = useRobotRead(id, 15000, (key, signal) =>
+  http.get<RobotHeartbeatStatus>(base(key) + '/status', { signal })
+)
+const { value: heartbeat, error: heartbeatError } = hb
+const supported = ref<boolean>()
+watch(
+  id,
+  () => {
+    supported.value = undefined
+  },
+  { flush: 'sync' }
+)
+watch(heartbeat, (h) => {
+  if (h?.softwareVersion) supported.value = supportsRobotLive(h.softwareVersion)
+})
+const modern = computed(() => supported.value ?? !!robot.value?.model?.toLowerCase().includes('rosorin'))
+const legacy = computed(() => !modern.value && !!(heartbeat.value || robot.value?.telemetry))
+const liveId = computed(() => (modern.value ? id.value : ''))
+const { state: live, updated, error: liveError, retry: retryLive } = useRobotLive(liveId)
+const elapsed = useSampleAge(updated)
+const operations = useRobotRead(liveId, 4000, (key, signal) =>
+  http.get<OperationStatus>(base(key) + '/operations?active=true', { signal })
+)
+const { value: op, error: opError, updated: opTime } = operations
+const identity = useRobotRead(
+  computed(() => (tab.value === tabs[1] && role.value === 'ADMIN' ? liveId.value : '')),
+  0,
+  (key, signal) => http.get<{ host?: string; deviceId: string }>(base(key) + '/connection', { signal })
+)
+const { value: connection, error: connectionError } = identity
+const jobs = useRobotRead(
+  computed(() => (can('task:view') ? id.value : '')),
+  10000,
+  (key) =>
+    resourcesApi.listTasks({
+      robotId: key,
+      size: 1,
+      status:
+        'DISPATCHED,STARTING,WAITING_LOCAL_CONFIRM,RUNNING,PAUSING,PAUSED,RESUMING,CANCELLING,ESTOPPING,TAKEOVER_PENDING,MANUAL_TAKEOVER,DISCONNECTED,RECOVERING',
+    })
+)
+const { value: tasks, error: taskError } = jobs
+const task = computed(() => tasks.value?.items.find((t) => t.robotId === id.value))
+function refresh() {
+  hb.retry()
+  retryLive()
+  operations.retry()
+  jobs.retry()
+  identity.retry()
+}
+const links = computed(() =>
+  can('task:view')
+    ? [
+        { path: '/monitor', title: '实时监控', icon: Monitor, show: can('page:monitor') },
+        {
+          path: '/robot-operations',
+          title: '建图管理',
+          icon: MapLocation,
+          show: modern.value && can('page:robot-operations'),
+        },
+        { path: '/tasks', title: '任务调度', icon: Calendar, show: can('page:tasks') },
+      ].filter((l) => l.show)
+    : []
+)
+const liveFallback = computed(() => liveError.value || (live.value ? '未上报' : '读取中'))
+const opFallback = computed(() => opError.value || (op.value ? '未上报' : '读取中'))
+const nav = computed(() => live.value?.navigation)
+const map = computed(() => op.value?.navigationMap)
+const match = computed(() => mapMatch(op.value, live.value))
+const activeCount = computed(() => nodes.filter((n) => nav.value?.lifecycle[n] === 'active').length)
+const metrics = computed(() => [
+  { label: '作业模式', icon: Compass, value: op.value ? modes[op.value.mode] || '未知模式' : opFallback.value },
+  {
+    label: '车端巡检',
+    icon: DocumentChecked,
+    value: op.value?.patrolActive == null ? opFallback.value : op.value.patrolActive ? '巡检中' : '未在巡检',
+  },
+  {
+    label: '电池电压',
+    icon: Lightning,
+    value: live.value ? voltage(live.value, elapsed.value) : liveFallback.value,
+  },
+  {
+    label: '传感器更新',
+    icon: Connection,
+    value: live.value
+      ? sensorRows(live.value, elapsed.value).filter((r) => r.ok).length + ' / 4 及时'
+      : liveFallback.value,
+  },
+])
+const poseLabel = computed(() => {
+  const p = live.value?.pose
+  if (!p) return live.value ? '等待有效位姿' : liveFallback.value
+  if (p.ageSec * 1000 + elapsed.value > 2000) return '位姿已过期'
+  return [
+    p.x.toFixed(2) + ' m',
+    p.y.toFixed(2) + ' m',
+    Number(((p.yaw * 180) / Math.PI).toFixed(2)).toFixed(2) + '°',
+  ].join('，')
+})
+const localization = computed(() => {
+  const issue = nav.value?.localizationIssue
+  if (!nav.value) return liveFallback.value
+  if (live.value?.pose && live.value.pose.ageSec * 1000 + elapsed.value > 2000) return '位姿已过期'
+  if (!issue) return live.value?.pose ? '未报告异常' : '等待有效位姿'
+  const labels: Record<string, string> = {
+    AMCL_NOT_READY: '定位尚未就绪',
+    LOCALIZATION_SCAN_MISSING: '缺少雷达数据',
+    LOCALIZATION_ODOM_STALE: '里程计数据过期',
+    LOCALIZATION_ODOM_DRIFT: '里程计漂移',
+  }
+  return labels[issue] || issue
+})
+const warnings = computed(() => {
+  const list: string[] = []
+  const h = heartbeat.value
+  if (heartbeatError.value) list.push('心跳查询失败，请检查平台与 Bridge 的连接')
+  if (h && !h.online)
+    list.push(h.offlineReason ? offlineReasonLabel(h.offlineReason) : connectionLabel(h.connectionStatus))
+  if (op.value?.mode === 'MANAGED_NAVIGATION' && nav.value && activeCount.value < nodes.length)
+    list.push('导航核心节点未全部激活，请在接入诊断中查看节点状态')
+  if (opError.value) list.push('作业接口' + opError.value + '，暂时无法判断巡检状态，请核对接入配置')
+  if (liveError.value) list.push('实时接口' + liveError.value + '，请核对局域网地址与车端服务')
+  if (live.value) {
+    const stale = sensorRows(live.value, elapsed.value).filter((r) => !r.ok)
+    if (stale.length) list.push('请检查传感器驱动及话题更新：' + stale.map((r) => r.topic).join('、'))
+  }
+  if (match.value === false) list.push('当前地图与会话不一致，请进入建图管理核对')
+  if (op.value?.mode === 'MANAGED_NAVIGATION' && nav.value?.localizationIssue)
+    list.push('请核对定位：' + localization.value)
+  if (
+    tasks.value &&
+    op.value?.patrolActive != null &&
+    ((op.value.patrolActive && !task.value) || (!op.value.patrolActive && task.value?.status === 'RUNNING'))
+  )
+    list.push('车端巡检与平台任务状态不一致，请在任务调度中核对')
+  if (legacy.value && robot.value && (!h || h.online)) {
+    const problem = robotProblem(robot.value, h)
+    if (problem) list.push(problem)
+  }
+  return list
+})
+const legacyRows = computed(() => {
+  const t = robot.value?.telemetry
+  return [
+    ['里程计', sensorFreshness(t?.lastOdomAgeSec)],
+    ['雷达', sensorFreshness(t?.lastScanAgeSec)],
+    ['CAN 状态', t?.canStatus],
+    ['底盘状态', t?.zlacStatus],
+  ].filter((r) => r[1])
+})
+function time(value?: string | number | null) {
+  return value ? new Date(value).toLocaleTimeString('zh-CN', { hour12: false }) : '暂无记录'
+}
+function date(value?: string | number | null) {
+  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '暂无记录'
 }
 </script>
-
+<style scoped src="@/assets/robot-banner.css"></style>
 <style scoped>
-.workspace-card :deep(.el-card__body) {
-  padding: 0;
+.fleet {
+  --reading-height: 52px;
+  --line: #e5ebf3;
+  --muted: #566c87;
+  color: #132e50;
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
-
-.robot-workspace {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  min-height: 520px;
+.fleet :deep(.page-header-wrap) {
+  margin-bottom: 16px;
 }
-
-.robot-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 12px;
-  border-right: 1px solid var(--pi-border-soft);
-  background: #fafbfc;
+.fleet :deep(.page-header h2) {
+  font-size: 22px;
 }
-
-.nav-search {
-  flex-shrink: 0;
-}
-
-.nav-list {
-  flex: 1;
-  min-height: 120px;
-  max-height: 480px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.nav-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border: none;
+.fleet :deep(.page-header .el-button) {
   border-radius: 8px;
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.15s;
+  color: #24466f;
+  font-weight: 500;
+  height: 36px;
 }
-
-.nav-item:hover {
-  background: #eef2f8;
-}
-
-.nav-item.active {
-  background: #e6f4ff;
-}
-
-.nav-item.active .nav-name {
-  color: var(--pi-primary);
-  font-weight: 700;
-}
-
-.nav-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  margin-top: 6px;
-}
-
-.nav-dot.ok { background: #12b76a; }
-.nav-dot.warn { background: #f59e0b; }
-.nav-dot.bad { background: #f04438; }
-.nav-dot.idle { background: #c0c4cc; }
-
-.nav-body {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.nav-name {
-  font-size: 13px;
-  color: var(--pi-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.nav-meta {
-  font-size: 11px;
-  color: var(--pi-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.nav-empty {
-  padding: 16px 8px;
-  font-size: 12px;
-  color: var(--pi-muted);
-  text-align: center;
-}
-
-.robot-nav :deep(.el-pagination) {
-  margin-top: auto;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-
-.robot-main {
-  padding: 16px 18px 18px;
-  min-width: 0;
-}
-
-.robot-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px 20px;
-  margin-bottom: 14px;
-}
-
-.toolbar-info {
-  flex: 1;
-  min-width: 180px;
-}
-
-.toolbar-info h3 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  color: var(--pi-text);
-}
-
-.toolbar-info p {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--pi-muted);
-}
-
-.toolbar-tags {
+.bar,
+.picker,
+.tags,
+.links,
+.footer,
+.footer span,
+h3,
+.links a,
+.metrics span,
+.device p,
+dd {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+.bar,
+.picker,
+.tags,
+.links,
+.footer {
   flex-wrap: wrap;
 }
-
-
-.toolbar-actions {
-  display: flex;
-  gap: 8px;
-  margin-left: auto;
+.picker {
+  margin-bottom: 14px;
 }
-
-.toolbar-actions :deep(.action-btn) {
+.picker .el-select {
+  width: min(360px, 100%);
+}
+article,
+.identity {
+  border-radius: 15px;
+  min-width: 0;
+  box-shadow: 0 3px 10px #18386106, 0 1px 2px #18386105;
+}
+article {
+  background: #fff;
+  border: 1px solid #dfe7f1;
+  padding: 18px 24px 10px;
+}
+h2,
+h3,
+p,
+dl,
+dd {
   margin: 0;
-  padding: 5px 12px;
-  height: 28px;
-  border-radius: 6px;
+}
+.identity {
+  color: #fff;
+  background-color: #112e52;
+  padding: 26px 32px;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  box-shadow: 0 5px 14px #173e7314;
+}
+.illustrated {
+  padding-right: 29%;
+}
+.rover {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 30%;
+  height: 100%;
+  object-fit: contain;
+  z-index: -1;
+  pointer-events: none;
+}
+.identity .bar {
+  gap: 10px 20px;
+}
+h2 {
+  font-size: 24px;
+  letter-spacing: 0.3px;
+  font-weight: 650;
+}
+.device p {
+  color: #cbdef6;
+  font-size: 13px;
+  letter-spacing: 0.3px;
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+.device p i {
+  width: 3px;
+  height: 3px;
+  border-radius: 100%;
+  background: #a1bddc;
+}
+.tags {
+  align-self: flex-start;
+  margin-top: 6px;
+  gap: 8px;
+}
+.tags .el-tag {
+  height: 25px;
+  padding: 0 10px;
+  border-radius: 20px;
+  background: #ffffff14;
+  color: #edf6ff;
+  border-color: #ffffff30;
   font-weight: 500;
 }
-
-.toolbar-actions :deep(.action-detail) {
-  background: #e6f4ff;
-  border-color: #91caff;
-  color: #1677ff;
+.tags .el-tag:before,
+.session:before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+  margin-right: 6px;
 }
-
-.status-grid {
+.tags .el-tag--success {
+  color: #a4f8da;
+  background: #00c98e18;
+  border-color: #62ecbb40;
+}
+.tags .el-tag--success:before {
+  background: #50e6b0;
+  box-shadow: 0 0 8px #50e6b080;
+}
+.tags .el-tag--danger {
+  color: #ffd8d2;
+  background: #eb553638;
+}
+.tags .el-tag--warning {
+  color: #ffe2a9;
+  background: #feb83926;
+}
+.metrics {
+  margin-top: 24px;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
+  max-width: 995px;
 }
-
-.status-tile {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--pi-border-soft);
-  border-radius: 10px;
-  background: #fbfdff;
+.metrics > div + div {
+  border-left: 1px solid #d6eaff35;
+  padding-left: clamp(16px, 2.6vw, 58px);
 }
-
-.dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex-shrink: 0;
+.metrics span {
+  color: #d0e3f9;
+  font-size: 14px;
+  gap: 7px;
 }
-
-.dot.ok { background: #12b76a; }
-.dot.warn { background: #f59e0b; }
-.dot.bad { background: #f04438; }
-.dot.warn { background: #f59e0b; }
-.dot.idle { background: #c0c4cc; }
-
-.tile-title {
-  font-size: 11px;
-  color: var(--pi-muted);
+.metrics .el-icon {
+  color: #86d9ff;
+  font-size: 17px;
 }
-
-.tile-value {
-  margin-top: 2px;
-  font-size: 13px;
+.metrics strong {
+  display: block;
+  font-size: clamp(19px, 1.45vw, 26px);
+  line-height: 1.35;
+  margin-top: 7px;
   font-weight: 600;
-  color: var(--pi-text);
 }
-
-.detail-card {
-  border: 1px solid var(--pi-border-soft);
-  border-radius: 10px;
+.toolbar {
+  justify-content: space-between;
+  margin: 16px 0 18px;
+  border-bottom: 1px solid #d8e2ef;
+  gap: 8px;
 }
-
-.detail-card :deep(.el-card__header) {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--pi-border-soft);
-  background: #fafbfc;
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
 }
-
-
-.location-card {
-  margin-top: 14px;
+.views button {
+  cursor: pointer;
+  font: inherit;
+  transition: color 0.15s;
+  padding: 15px 2px 16px;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  color: #4c617e;
+  background: transparent;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 500;
 }
-
-.location-head {
+.views button[aria-pressed='true'] {
+  color: #135ed1;
+  font-weight: 650;
+  box-shadow: inset 0 -3px #1f6de5;
+}
+.views button:hover {
+  color: #135ed1;
+}
+.views button:focus-visible {
+  outline: 2px solid #2464bd;
+  outline-offset: 2px;
+}
+.links {
+  gap: 10px;
+}
+.links a {
+  min-height: 34px;
+  font-size: 13px;
+  color: #284e79;
+  gap: 7px;
+  text-decoration: none;
+  background: white;
+  padding: 0 12px;
+  border: 1px solid #d9e3f0;
+  border-radius: 8px;
+  transition: background 0.15s, border-color 0.15s;
+}
+.links .el-icon {
+  font-size: 16px;
+  color: #2d68ba;
+}
+.links .jump {
+  font-size: 12px;
+  color: #7389a2;
+}
+.links a:hover,
+.links a:focus-visible {
+  background: #eaf3ff;
+  border-color: #9ac4fb;
+  color: #175ac2;
+}
+.panels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+h3 {
+  font-size: 16px;
+  font-weight: 650;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 15px;
+  min-height: 45px;
+}
+h3 > .el-icon {
+  background: #ebf3ff;
+  color: #2264cc;
+  font-size: 18px;
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+}
+article:nth-child(even) h3 > .el-icon {
+  color: #06796f;
+  background: #e4f7f3;
+}
+small {
+  font-size: 13px;
+  font-weight: 400;
+  margin-left: auto;
+  color: var(--muted);
+}
+.session {
+  display: inline-flex;
+  align-items: center;
+  color: #925000;
+}
+.session.ready,
+.verified {
+  color: #078364;
+}
+.verified {
+  font-size: 16px;
+}
+dl > div {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  flex-wrap: wrap;
+  min-height: var(--reading-height);
+  border-bottom: 1px solid #edf1f6;
+  padding: 7px 0;
 }
-
-.location-actions {
+dl > div:last-child {
+  border: none;
+}
+dt {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+dd {
+  font-weight: 500;
+  text-align: right;
+  justify-content: flex-end;
+  overflow-wrap: anywhere;
+  gap: 7px;
+}
+.segments {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  gap: 3px;
+  margin-right: 3px;
 }
-
-.location-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
-  font-size: 12px;
-  color: var(--pi-muted);
+.segments i {
+  width: 12px;
+  height: 8px;
+  background: #d4dee9;
+  border-radius: 2px;
 }
-
-.track-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
+.segments .active {
+  background: #17b38b;
 }
-
-.execution-filter {
-  width: min(240px, 100%);
+article p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 10px 0;
 }
-
-.location-map {
-  height: 360px;
-  border: 1px solid var(--pi-border-soft);
-  border-radius: 8px;
-  overflow: hidden;
+.wide {
+  grid-column: 1/-1;
 }
-
-@media (max-width: 960px) {
-  .robot-workspace {
+.footer {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 16px 32px;
+  padding: 13px 24px;
+}
+.footer b {
+  font-weight: 500;
+  color: #233f60;
+}
+.footer span i {
+  font-size: 17px;
+  color: #6080a6;
+}
+.footer span + span {
+  border-left: 1px solid #dce4ee;
+  padding-left: 32px;
+}
+.footer .el-button {
+  margin-left: auto;
+  border-radius: 7px;
+}
+.el-alert {
+  margin-top: 12px;
+}
+.warn {
+  color: #985400;
+}
+@media (max-width: 1200px) {
+  .identity {
+    padding: 22px 24px;
+  }
+  .illustrated {
+    padding-right: 25%;
+  }
+  .rover {
+    width: 26%;
+  }
+  .metrics > div + div {
+    padding-left: 16px;
+  }
+  .metrics strong {
+    font-size: 18px;
+  }
+  .links .jump {
+    display: none;
+  }
+  article {
+    padding-inline: 17px;
+  }
+  .views {
+    gap: 18px;
+  }
+  .footer {
+    gap: 14px;
+  }
+  .footer span + span {
+    padding-left: 14px;
+  }
+}
+@media (max-width: 1000px) {
+  .illustrated {
+    padding-right: 22px;
+  }
+  .rover {
+    top: 0;
+    right: 0;
+    width: 150px;
+    height: 92px;
+  }
+  .tags {
+    margin-right: 110px;
+  }
+  .toolbar {
+    padding-bottom: 9px;
+  }
+  .links {
+    gap: 6px;
+  }
+  .links a {
+    padding: 0 8px;
+  }
+  .footer span + span {
+    padding: 0;
+    border: 0;
+  }
+}
+@media (max-width: 900px) {
+  .panels {
     grid-template-columns: 1fr;
+    gap: 14px;
   }
-
-  .robot-nav {
-    border-right: none;
-    border-bottom: 1px solid var(--pi-border-soft);
+  .tags {
+    margin-right: 0;
   }
-
-  .nav-list {
-    max-height: 160px;
+  .identity .bar {
+    padding-right: 100px;
   }
-
-  .toolbar-actions {
-    margin-left: 0;
+  .metrics span {
+    font-size: 13px;
+  }
+}
+@media (max-width: 660px) {
+  .identity {
+    padding: 18px;
+  }
+  .rover {
+    width: 130px;
+    height: 82px;
+    top: 4px;
+    right: -12px;
+  }
+  .identity .bar {
+    padding: 0;
+    display: block;
+  }
+  .device {
+    padding-right: 78px;
+  }
+  h2 {
+    font-size: 18px;
+  }
+  .device p {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .tags {
+    margin-top: 10px;
+  }
+  .metrics {
+    grid-template-columns: 1fr 1fr;
+    row-gap: 15px;
+    margin-top: 20px;
+  }
+  .metrics > div:nth-child(3) {
+    padding: 0;
+    border: 0;
+  }
+  .metrics strong {
+    margin-top: 3px;
+  }
+  .toolbar {
+    margin: 7px 0 12px;
+  }
+  .views {
+    gap: 20px;
+  }
+  .views button {
+    font-size: 14px;
+    padding: 12px 0;
+  }
+  .fleet :deep(.page-header) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .fleet :deep(.page-header h2) {
+    font-size: 19px;
+  }
+  .links {
     width: 100%;
   }
-
-  .status-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .links a {
+    flex: 1;
+    justify-content: center;
+    font-size: 12px;
+    gap: 5px;
+    padding: 0 3px;
+  }
+  .footer {
+    padding: 14px;
+    gap: 10px;
+    font-size: 12px;
+  }
+  .footer span {
+    gap: 6px;
+  }
+  .footer b {
+    overflow-wrap: anywhere;
+  }
+  .fleet {
+    --reading-height: 46px;
+  }
+  h3 {
+    gap: 7px;
+    font-size: 15px;
+  }
+  small {
+    font-size: 12px;
+  }
+  dt {
+    font-size: 13px;
+  }
+  dd {
+    font-size: 13px;
+    flex-wrap: wrap;
+  }
+  .segments i {
+    width: 8px;
+  }
+}
+@media (min-width: 901px) and (max-height: 830px) {
+  .fleet {
+    --reading-height: 42px;
+  }
+  .identity {
+    padding-block: 17px;
+  }
+  .metrics {
+    margin-top: 16px;
+  }
+  .metrics strong {
+    margin-top: 4px;
+    font-size: 20px;
+  }
+  .toolbar {
+    margin: 6px 0 12px;
+  }
+  .panels {
+    gap: 12px;
+  }
+  .panels article {
+    padding-block: 12px 6px;
+  }
+  .panels .footer {
+    padding-block: 10px;
+  }
+  h3 {
+    padding-bottom: 10px;
+    min-height: 38px;
+  }
+  .fleet :deep(.page-header-wrap) {
+    margin-bottom: 10px;
   }
 }
 </style>

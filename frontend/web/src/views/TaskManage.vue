@@ -6,13 +6,14 @@
       :breadcrumbs="[{ label: '巡检业务' }, { label: '任务调度' }]"
     >
       <template #actions>
-        <el-button v-if="can('task:create')" type="primary" @click="openCreateDialog">
+        <el-button v-if="can('task:create')" :disabled="!!targetId && !targetRobot" type="primary" @click="openCreateDialog">
           <el-icon><Plus /></el-icon>
           创建任务
         </el-button>
       </template>
     </PageHeader>
 
+    <el-alert v-if="targetId" :title="targetRobot ? '当前设备 · ' + targetRobot.name : '未找到指定机器人，请核对设备编号'" :type="targetRobot ? 'info' : 'warning'" @close="router.replace({query:{...route.query,robotId:undefined}})" />
     <div class="stats-grid">
       <el-card
         v-for="(stat, index) in overviewStats"
@@ -263,7 +264,10 @@ const DONE_STATUSES: TaskStatus[] = ['COMPLETED', 'CANCELLED', 'ESTOPPED', 'FAIL
 const router = useRouter()
 const route = useRoute()
 const { can, canAny } = usePermission()
+const targetId = computed(() => queryText(route.query.robotId))
+const targetRobot = computed(() => targetId.value ? robotStore.getRobotById(targetId.value) : robotStore.robots[0])
 const taskPage = ref(0)
+watch(targetId, () => { taskPage.value = 0 })
 const keyword = ref('')
 const statusFilter = ref(queryText(route.query.status) === 'RUNNING' ? 'RUNNING' : '')
 const activeStatKey = ref(statusFilter.value || 'ALL')
@@ -281,10 +285,10 @@ const revisionLoading = ref(false)
 
 function loadTaskPage(page: number) {
   taskPage.value = page
-  void taskStore.loadDynamic({ page, size: 20 })
+  void taskStore.loadDynamic({ page, size: 20, robotId: targetId.value })
 }
 
-const activeTask = computed(() => taskStore.getActiveTask())
+const activeTask = computed(() => taskStore.getActiveTask(targetId.value))
 const activeRoute = computed(() =>
   activeTask.value ? routeStore.getRouteById(activeTask.value.routeId) ?? null : null,
 )
@@ -315,8 +319,9 @@ onUnmounted(() => {
   locationStore.stopPolling()
 })
 
+const scopedTasks = computed(() => taskStore.tasks.filter(t => !targetId.value || t.robotId === targetId.value))
 const overviewStats = computed(() => {
-  const tasks = taskStore.tasks
+  const tasks = scopedTasks.value
   const statusOf = (task: InspectionTask) => taskStore.statusOf(task)
   return [
     {
@@ -347,7 +352,7 @@ const overviewStats = computed(() => {
 })
 
 const filteredTasks = computed(() => {
-  let list = taskStore.tasks
+  let list = scopedTasks.value
   if (keyword.value.trim()) {
     const q = keyword.value.trim()
     list = list.filter((t) => t.name.includes(q))
@@ -383,7 +388,7 @@ function resetFilters() {
 }
 
 const defaultRobotLabel = computed(() => {
-  const robot = robotStore.robots[0]
+  const robot = targetRobot.value
   return robot ? `${robot.name}（${robot.status}）` : 'robot_001'
 })
 
@@ -408,7 +413,7 @@ function formatTime(iso: string) {
 async function openCreateDialog() {
   form.name = `巡检任务 ${new Date().toLocaleDateString('zh-CN')}`
   form.routeId = routeStore.routes[0]?.id ?? ''
-  form.robotId = robotStore.robots[0]?.id ?? 'robot_001'
+  form.robotId = targetRobot.value?.id ?? ''
   dialogVisible.value = true
   await loadReadyRevision()
 }
