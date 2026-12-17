@@ -6,7 +6,7 @@ const base: RobotHeartbeatStatus = {
   robotId: 'robot-001',
   connectionStatus: 'CONNECTED',
   online: true,
-  source: { name: 'robot-bridge', bridgeConfigured: true },
+  source: { name: 'inspection-bridge', bridgeConfigured: true },
   acceptedEventSequence: 0,
 }
 

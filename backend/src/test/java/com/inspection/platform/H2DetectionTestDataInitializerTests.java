@@ -19,7 +19,7 @@ class H2DetectionTestDataInitializerTests {
     DataStoreService dataStore = mock(DataStoreService.class);
     when(dataStore.exists(DataCategory.ROBOT, "robot_001")).thenReturn(true);
 
-    new H2DetectionTestDataInitializer(dataStore, "jdbc:h2:mem:power_inspection").run(null);
+    new H2DetectionTestDataInitializer(dataStore, "jdbc:h2:mem:inspection_platform").run(null);
 
     ArgumentCaptor<Map<String, Object>> routeCaptor = mapCaptor();
     ArgumentCaptor<Map<String, Object>> taskCaptor = mapCaptor();
@@ -58,7 +58,7 @@ class H2DetectionTestDataInitializerTests {
     when(dataStore.exists(DataCategory.ROUTE, "route_h2_robot_image_test")).thenReturn(true);
     when(dataStore.exists(DataCategory.TASK, "task_h2_robot_image_test")).thenReturn(true);
 
-    new H2DetectionTestDataInitializer(dataStore, "jdbc:h2:mem:power_inspection").run(null);
+    new H2DetectionTestDataInitializer(dataStore, "jdbc:h2:mem:inspection_platform").run(null);
 
     verify(dataStore, never()).upsert(eq(DataCategory.ROUTE), anyMap());
     verify(dataStore, never()).upsert(eq(DataCategory.TASK), anyMap());

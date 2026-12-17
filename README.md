@@ -16,13 +16,13 @@ npm run start:local -- --bridge-only  # 单独启动 Bridge 和局域网入口
 
 [启动脚本](scripts/local-platform.py) 会复用已运行的服务。Web 地址为 [本机管理端](http://127.0.0.1:15175/)，后端使用 18083，Bridge 使用本机 18081。局域网 HTTP 入口使用 18084，只允许配置中的小车 IP 访问 `/robot-api/`。Wi-Fi 切换后重新运行启动命令，核对当前网卡地址和车端心跳目标。启动命令不会启动小车导航。
 
-运行目录默认为 `~/Library/Application Support/ROSOrin/management`，可用 `INSPECTION_HOME` 指定其他持久目录。不要把现场配置提交到 Git。
+运行目录默认为 `~/Library/Application Support/Inspection`，可用 `INSPECTION_HOME` 指定其他持久目录。不要把现场配置提交到 Git。
 
-- `config/backend.json` 保存 Spring 环境变量，包括持久化数据库、设备配置和 Bridge 双向访问令牌。可用 `MAVEN_HOME` 指定 Maven 安装位置。
-- `config/device.json` 将设备 ID 映射到原设备令牌。`config/bridge.json` 保存上传开关及只读设备列表。三个 JSON 文件仅允许当前用户读写，权限为 600。
-- `config/bridge-*.conf` 为现场 Apache 入口配置，每份绑定一个本地 IPv4 地址并限制允许访问的设备。只加载当前可用的网卡配置。
-- `bridge/venv` 为 Python 虚拟环境。重建时用 Python 3.12 建立虚拟环境，按 `config/bridge-versions.txt` 安装依赖。开发依赖范围见 [requirements.txt](integration/robot-bridge/requirements.txt)。
-- 备份时使用 SQLite 在线备份或停服复制 `bridge/bridge.db`，同时保留 `bridge/storage/deployments`。启动脚本拒绝在缺库时创建空库。日志在 `log/`，启动记录在 `run/`。
+- `platform/config/backend.json` 保存 Spring 环境变量，包括持久化数据库、设备配置和 Bridge 双向访问令牌。可用 `MAVEN_HOME` 指定 Maven 安装位置。
+- `bridge/config/device.json` 将设备 ID 映射到原设备令牌。`bridge/config/bridge.json` 保存上传开关及只读设备列表。三个 JSON 文件仅允许当前用户读写，权限为 600。
+- `bridge/config/bridge-*.conf` 为现场 Apache 入口配置，每份绑定一个本地 IPv4 地址并限制允许访问的设备。只加载当前可用的网卡配置。
+- `bridge/venv` 为 Python 虚拟环境。重建时用 Python 3.12 建立虚拟环境，按 `bridge/config/bridge-versions.txt` 安装依赖。开发依赖范围见 [requirements.txt](integration/robot-bridge/requirements.txt)。
+- 备份时使用 SQLite 在线备份或停服复制 `bridge/data/inspection-bridge.db`，同时保留 `bridge/storage/deployments`。启动脚本拒绝在缺库时创建空库。H2 文件为 `platform/data/inspection-platform.mv.db`，本地 JDBC 配置使用 `IFEXISTS=TRUE`。地图与图片由 `INSPECTION_STORAGE_ROOT` 指向 `platform/storage/`。日志在 `platform/logs/` 和 `bridge/logs/`，启动记录在 `run/`。
 
 ### 本地演示
 
@@ -41,7 +41,7 @@ npm ci
 npm run dev
 ```
 
-访问 [本地 Web](http://localhost:5173/)。Vite 默认代理到本机后端 8080，连接其他开发实例可设置 `ROSORIN_DEV_BACKEND`。
+访问 [本地 Web](http://localhost:5173/)。Vite 默认代理到本机后端 8080，连接其他开发实例可设置 `INSPECTION_DEV_BACKEND`。
 
 ### 数据库与账号
 
@@ -84,21 +84,21 @@ npm run dev
 
 管理端沿用现场部署流程。以下路径、端口和服务名仅供参考。
 
-1. 管理端环境变量由现场部署流程提供。Bridge 配置见 [.env.example](integration/robot-bridge/.env.example)，实际配置放在 `/etc/robot-bridge/robot-bridge.env`。配置文件使用服务账户可读的最小权限，真实凭据仅存放在现场。
+1. 管理端环境变量由现场部署流程提供。Bridge 配置见 [.env.example](integration/robot-bridge/.env.example)，实际配置放在 `/etc/inspection-bridge/inspection-bridge.env`。配置文件使用服务账户可读的最小权限，真实凭据仅存放在现场。
 2. 后端 jar 和 Web 的 `dist/` 放进对应的版本目录，通过 `/opt/inspection-platform/current` 切换发布版本。Bridge 按现场部署流程发布。
 3. 使用 systemd 时，安装或更新单元后运行 `systemctl daemon-reload`。Nginx 配置检查通过后再重载。
-4. Web、API 和 STOMP 走 HTTPS 443。车端设备 API 使用 HTTPS 8000 和 `/robot-api/`。Spring 通过 `ROBOT_BRIDGE_BASE_URL=http://127.0.0.1:8001` 访问 Bridge 管理面；8080 和 8001 保持回环监听。公网访问 `/bridge/v1/health` 应返回 404。私有 CA 通过车端 `YLHB_CLOUD_CA_FILE` 配置。
+4. Web、API 和 STOMP 走 HTTPS 443。车端设备 API 使用 HTTPS 8000 和 `/robot-api/`。Spring 通过 `ROBOT_BRIDGE_BASE_URL=http://127.0.0.1:8001` 访问 Bridge 管理面；8080 和 8001 保持回环监听。公网访问 `/bridge/v1/health` 应返回 404。私有 CA 通过车端 `INSPECTION_CLOUD_CA_FILE` 配置。
 5. Bridge 的 `BRIDGE_API_TOKEN` 与 Spring 的 `ROBOT_BRIDGE_ADMIN_TOKEN` 配对，Bridge 的 `PLATFORM_BEARER_TOKEN` 与 Spring 的 `ROBOT_BRIDGE_PLATFORM_TOKEN` 配对。设备 API 使用 `ROBOT_AUTH_TOKENS_JSON` 配置的设备令牌。
 
 ### 备份、健康检查与回滚
 
-升级前记录当前发布版本和 Flyway 版本，备份 Nginx、systemd、环境文件与业务库。文件型 H2 停服务后备份，MySQL 一致性导出业务库及 `flyway_schema_history`。Bridge 使用 SQLite 一致性备份，并保留配套的 `/var/lib/robot-bridge/storage/deployments`。
+升级前记录当前发布版本和 Flyway 版本，备份 Nginx、systemd、环境文件与业务库。文件型 H2 停服务后备份，MySQL 一致性导出业务库及 `flyway_schema_history`。Bridge 使用 SQLite 一致性备份，并保留配套的 `/var/lib/inspection-bridge/storage/deployments`。
 
 ```bash
 curl -fsS http://127.0.0.1:8080/api/v1/health
 curl -fsS https://inspection.example.com/api/v1/health
-sudo systemctl status inspection-platform-backend robot-bridge --no-pager
-sudo journalctl -u inspection-platform-backend -u robot-bridge -n 200 --no-pager
+sudo systemctl status inspection-platform-backend inspection-bridge --no-pager
+sudo journalctl -u inspection-platform-backend -u inspection-bridge -n 200 --no-pager
 ```
 
 回滚时停止受影响的服务，保留现场数据，核对旧版本和数据库迁移的兼容性。恢复旧发布链接、配置和必要的备份后，重新加载 systemd 并检查 Nginx 语法，复核健康接口、登录、设备心跳及历史记录。

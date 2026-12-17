@@ -311,7 +311,7 @@ class TaskExecutionLifecycleServiceTests {
   private static RobotHeartbeatStatusView online(
       boolean reportedLocal, boolean protocolCompatible, boolean ready, String error) {
     return new RobotHeartbeatStatusView("robot-1", null, null, RobotConnectionStatus.CONNECTED.name(), true, Instant.now(), Instant.now(), Instant.now(), null,
-      new RobotHeartbeatStatusView.Source("robot-bridge", true), "1.0", "boot-1", "test", "idle", 0, null,
+      new RobotHeartbeatStatusView.Source("inspection-bridge", true), "1.0", "boot-1", "test", "idle", 0, null,
       true, reportedLocal, protocolCompatible ? "1" : "2", protocolCompatible, ready, error, Instant.now());
   }
 }

@@ -11,14 +11,14 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-HOME = Path(os.environ.get("INSPECTION_HOME", Path.home() / "Library/Application Support/ROSOrin/management")).expanduser().resolve()
-CONFIG = HOME / "config"
+HOME = Path(os.environ.get("INSPECTION_HOME", Path.home() / "Library/Application Support/Inspection")).expanduser().resolve()
+PLATFORM = HOME / "platform"
 BRIDGE = HOME / "bridge"
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def config(name):
-    path = CONFIG / (name + ".json")
+    path = (PLATFORM if name == "backend" else BRIDGE) / "config" / (name + ".json")
     if not path.is_file() or path.stat().st_mode & 0o077:
         raise SystemExit(f"需要本机配置 {path}，权限 600")
     return json.loads(path.read_text())
@@ -41,7 +41,7 @@ def probe(url, token=None):
 def service(name, port, check, args, cwd, env, status):
     host = "127.0.0.1"
     proc = None
-    log = HOME / "log" / (name + ".log")
+    log = (BRIDGE if name == "bridge" else PLATFORM) / "logs" / (name + ".log")
     if not listening(host, port) and not status:
         with log.open("ab") as out:
             proc = subprocess.Popen(args, cwd=cwd, env={**os.environ, **env}, start_new_session=True,
@@ -63,7 +63,7 @@ def service(name, port, check, args, cwd, env, status):
 def lan(status):
     # Only use explicitly configured interfaces and their existing robot IP allowlists.
     active = False
-    for conf in sorted(CONFIG.glob("bridge-*.conf")):
+    for conf in sorted((BRIDGE / "config").glob("bridge-*.conf")):
         addr, = [line.split()[1] for line in conf.read_text().splitlines() if line.startswith("Listen ")]
         host, port = addr.rsplit(":", 1)
         with socket.socket() as sock:
@@ -78,7 +78,7 @@ def lan(status):
         print(f"局域网入口 {addr} 已监听")
         active = True
     if not active:
-        raise SystemExit("本机地址未匹配任何 Bridge 局域网配置。请检查 Wi-Fi 和 config/bridge-*.conf。")
+        raise SystemExit("本机地址未匹配任何 Bridge 局域网配置。请检查 Wi-Fi 和 bridge/config/bridge-*.conf。")
 
 
 def main():
@@ -87,15 +87,15 @@ def main():
     parser.add_argument("--bridge-only", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
-    for folder in ("log", "run"):
+    for folder in ("platform/logs", "bridge/logs", "run"):
         (HOME / folder).mkdir(parents=True, exist_ok=True)
     lock = (HOME / "run" / "startup.lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX)
     backend = config("backend")
     devices = config("device")
     options = config("bridge")
-    if not (BRIDGE / "bridge.db").is_file():
-        raise SystemExit("缺少已迁移的 bridge.db，取消启动以免误用空库")
+    if not (BRIDGE / "data" / "inspection-bridge.db").is_file():
+        raise SystemExit("缺少已迁移的 inspection-bridge.db，取消启动以免误用空库")
     if not devices or not all(devices.values()) or not backend.get("APP_ROBOT_BRIDGE_ADMIN_TOKEN") or not backend.get("APP_ROBOT_BRIDGE_PLATFORM_TOKEN"):
         raise SystemExit("缺少 Bridge 凭据")
     admin = backend["APP_ROBOT_BRIDGE_ADMIN_TOKEN"]
@@ -105,7 +105,8 @@ def main():
         "PLATFORM_BEARER_TOKEN": backend["APP_ROBOT_BRIDGE_PLATFORM_TOKEN"],
         "BRIDGE_API_TOKEN": admin,
         "ROBOT_AUTH_TOKENS_JSON": json.dumps(devices),
-        "ROBOT_BRIDGE_STORAGE_PATH": str(BRIDGE / "bridge.db"),
+        "INSPECTION_BRIDGE_STORAGE_ROOT": str(BRIDGE / "storage"),
+        "ROBOT_BRIDGE_STORAGE_PATH": str(BRIDGE / "data" / "inspection-bridge.db"),
         **{f"BRIDGE_{kind}_UPLOAD_TEMP_DIR": str(BRIDGE / "staging" / kind.lower())
            for kind in ("MAP", "SCENE", "INSPECTION_IMAGE")},
     }
@@ -121,7 +122,7 @@ def main():
         service("web", 15175,
                 lambda: probe("http://127.0.0.1:15175/api/v1/health")["data"]["ok"],
                 ["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", "15175", "--strictPort"],
-                ROOT / "frontend/web", {"ROSORIN_DEV_BACKEND": "http://127.0.0.1:18083"}, args.status)
+                ROOT / "frontend/web", {"INSPECTION_DEV_BACKEND": "http://127.0.0.1:18083"}, args.status)
     lan(args.status)
     if args.status:
         for device in devices:

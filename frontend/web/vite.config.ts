@@ -14,11 +14,11 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
-        target: process.env.ROSORIN_DEV_BACKEND || 'http://127.0.0.1:8080',
+        target: process.env.INSPECTION_DEV_BACKEND || process.env.ROSORIN_DEV_BACKEND || 'http://127.0.0.1:8080',
         changeOrigin: true,
       },
       '/ws': {
-        target: process.env.ROSORIN_DEV_BACKEND || 'ws://127.0.0.1:8080',
+        target: process.env.INSPECTION_DEV_BACKEND || process.env.ROSORIN_DEV_BACKEND || 'ws://127.0.0.1:8080',
         ws: true,
       },
     },

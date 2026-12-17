@@ -5,7 +5,7 @@ import { compareLoadedMap, DEPLOYMENT_STATE_LABELS, deploymentEligibility, shoul
 
 const online: RobotHeartbeatStatus = {
   robotId: 'robot-1', connectionStatus: 'CONNECTED', online: true,
-  source: { name: 'robot-bridge', bridgeConfigured: true }, acceptedEventSequence: 0,
+  source: { name: 'inspection-bridge', bridgeConfigured: true }, acceptedEventSequence: 0,
 }
 
 const deployment: RouteDeployment = {
@@ -19,7 +19,7 @@ describe('路线部署管理端', () => {
     expect(deploymentEligibility(online)).toEqual({ eligible: true, reason: '可部署' })
     expect(deploymentEligibility({ ...online, online: false }).reason).toContain('离线')
     expect(deploymentEligibility({ ...online, connectionStatus: 'BRIDGE_UNREACHABLE' }).reason).toBe('Bridge 不可达')
-    expect(deploymentEligibility({ ...online, source: { name: 'robot-bridge', bridgeConfigured: false } }).reason).toContain('未配置')
+    expect(deploymentEligibility({ ...online, source: { name: 'inspection-bridge', bridgeConfigured: false } }).reason).toContain('未配置')
   })
 
   it('展示部署状态并只轮询尚未有确定结果的状态', () => {

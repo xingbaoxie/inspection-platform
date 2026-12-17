@@ -16,7 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class RobotHeartbeatService {
-  private static final String SOURCE_NAME = "robot-bridge";
+  private static final String SOURCE_NAME = "inspection-bridge";
   private static final Duration MAX_FUTURE_SKEW = Duration.ofSeconds(30);
 
   private final RobotHeartbeatStatusRepository repository;

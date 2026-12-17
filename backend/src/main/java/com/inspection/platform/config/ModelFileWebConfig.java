@@ -8,7 +8,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class ModelFileWebConfig implements WebMvcConfigurer {
   public static final Path MODEL_FILE_ROOT =
-      Path.of("runtime-storage").toAbsolutePath().normalize();
+      Path.of(System.getenv().getOrDefault("INSPECTION_STORAGE_ROOT", "runtime-storage")).toAbsolutePath().normalize();
 
   @Override
   public void addResourceHandlers(ResourceHandlerRegistry registry) {

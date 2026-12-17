@@ -21,7 +21,7 @@ from fastapi.responses import JSONResponse, Response
 from .store import Store, StoreConflict, now
 
 
-logger = logging.getLogger("robot_bridge")
+logger = logging.getLogger("inspection-bridge")
 
 EVENT_REQUIRED_TEXT_FIELDS = (
     "schema_version", "robot_id", "boot_id", "event", "execution_id",
@@ -238,7 +238,7 @@ def normalize_gnss_fix(value):
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Robot Platform Bridge", version="1.0")
+    app = FastAPI(title="Inspection Bridge", version="1.0")
     try:
         robot_tokens = json.loads(os.environ.get("ROBOT_AUTH_TOKENS_JSON", "{}"))
     except json.JSONDecodeError as exc:
@@ -255,7 +255,7 @@ def create_app() -> FastAPI:
     upload_yaml_max = int(os.environ.get("BRIDGE_MAP_UPLOAD_YAML_MAX_BYTES", str(1024 * 1024)))
     upload_pgm_max = int(os.environ.get("BRIDGE_MAP_UPLOAD_PGM_MAX_BYTES", str(100 * 1024 * 1024)))
     upload_request_max = int(os.environ.get("BRIDGE_MAP_UPLOAD_REQUEST_MAX_BYTES", str(110 * 1024 * 1024)))
-    upload_temp_root = Path(os.environ.get("BRIDGE_MAP_UPLOAD_TEMP_DIR", "~/.local/share/ylhb/map-upload-tmp")).expanduser()
+    upload_temp_root = Path(os.environ.get("BRIDGE_MAP_UPLOAD_TEMP_DIR", "~/.local/share/inspection-bridge/map-upload-tmp")).expanduser()
     scene_upload_enabled = os.environ.get("BRIDGE_SCENE_UPLOAD_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
     scene_upload_connect_timeout = float(os.environ.get("BRIDGE_SCENE_UPLOAD_CONNECT_TIMEOUT_SEC", "10"))
     scene_upload_read_timeout = float(os.environ.get("BRIDGE_SCENE_UPLOAD_READ_TIMEOUT_SEC", "1800"))
@@ -263,17 +263,20 @@ def create_app() -> FastAPI:
     scene_upload_metadata_max = int(os.environ.get("BRIDGE_SCENE_UPLOAD_MAX_METADATA_BYTES", str(1024 * 1024)))
     scene_upload_request_max = int(os.environ.get("BRIDGE_SCENE_UPLOAD_REQUEST_MAX_BYTES", str(1080 * 1000 * 1000)))
     scene_upload_temp_root = Path(os.environ.get(
-        "BRIDGE_SCENE_UPLOAD_TEMP_DIR", "~/.local/share/ylhb/scene-upload-tmp"
+        "BRIDGE_SCENE_UPLOAD_TEMP_DIR", "~/.local/share/inspection-bridge/scene-upload-tmp"
     )).expanduser()
     inspection_upload_enabled = os.environ.get("BRIDGE_INSPECTION_IMAGE_UPLOAD_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
     inspection_upload_connect_timeout = float(os.environ.get("BRIDGE_INSPECTION_IMAGE_UPLOAD_CONNECT_TIMEOUT_SEC", "10"))
     inspection_upload_read_timeout = float(os.environ.get("BRIDGE_INSPECTION_IMAGE_UPLOAD_READ_TIMEOUT_SEC", "60"))
     inspection_upload_max = int(os.environ.get("BRIDGE_INSPECTION_IMAGE_UPLOAD_MAX_BYTES", str(20 * 1024 * 1024)))
     inspection_upload_temp_root = Path(os.environ.get(
-        "BRIDGE_INSPECTION_IMAGE_UPLOAD_TEMP_DIR", "~/.local/share/ylhb/inspection-image-upload-tmp"
+        "BRIDGE_INSPECTION_IMAGE_UPLOAD_TEMP_DIR", "~/.local/share/inspection-bridge/inspection-image-upload-tmp"
     )).expanduser()
     read_only_robots = {item.strip() for item in os.getenv("BRIDGE_READ_ONLY_ROBOTS", "").split(",") if item.strip()}
-    store = Store(os.environ.get("ROBOT_BRIDGE_STORAGE_PATH", "~/.local/share/ylhb/robot-bridge.db"))
+    store = Store(
+        os.environ.get("ROBOT_BRIDGE_STORAGE_PATH", "~/.local/share/inspection-bridge/inspection-bridge.db"),
+        storage_root=os.environ.get("INSPECTION_BRIDGE_STORAGE_ROOT"),
+    )
     app.state.store = store
 
     def valid_robot_authorization(value):

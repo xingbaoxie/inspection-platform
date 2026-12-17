@@ -47,10 +47,11 @@ def now() -> str:
 
 
 class Store:
-    def __init__(self, path: str):
+    def __init__(self, path: str, *, storage_root: str | None = None):
         self.path = Path(path).expanduser()
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.deployments_root = self.path.parent / "storage" / "deployments"
+        storage = Path(storage_root).expanduser() if storage_root else self.path.parent / "storage"
+        self.deployments_root = storage / "deployments"
         self.deployments_root.mkdir(parents=True, exist_ok=True)
         with self.db() as db:
             legacy_tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}

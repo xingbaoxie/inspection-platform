@@ -63,7 +63,7 @@ class RobotHeartbeatControllerTests {
       .andExpect(jsonPath("$.data.items[0].robotId").value(ROBOT_ID))
       .andExpect(jsonPath("$.data.items[0].online").value(true))
       .andExpect(jsonPath("$.data.items[0].connectionStatus").value("CONNECTED"))
-      .andExpect(jsonPath("$.data.items[0].source.name").value("robot-bridge"));
+      .andExpect(jsonPath("$.data.items[0].source.name").value("inspection-bridge"));
 
     mockMvc.perform(get("/api/v1/robots/{id}/status", ROBOT_ID).header("Authorization", bearer(token)))
       .andExpect(status().isOk())

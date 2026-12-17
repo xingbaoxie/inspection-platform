@@ -11,7 +11,7 @@ class RobotInspectionImageTests {
     RobotInspectionImage image = RobotInspectionImage.fromRobot(Map.of(
       "telemetry", Map.of(
         "inspectionImage", Map.of(
-          "url", "http://robot-bridge/images/latest.jpg",
+          "url", "http://inspection-bridge/images/latest.jpg",
           "width", 1280,
           "height", 720
         )
@@ -19,7 +19,7 @@ class RobotInspectionImageTests {
     ));
 
     assertThat(image).isEqualTo(new RobotInspectionImage(
-      "http://robot-bridge/images/latest.jpg",
+      "http://inspection-bridge/images/latest.jpg",
       1280,
       720
     ));
