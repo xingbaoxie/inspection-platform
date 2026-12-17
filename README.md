@@ -1,6 +1,6 @@
-# 智能巡检平台 · 管理端
+# 智能巡检平台 · 管理端（`inspection-platform`）
 
-本仓库提供 Web、小程序、Java 后端、Robot Bridge 和检测服务。[智能巡检平台车端](https://github.com/xingbaoxie/electric-power-inspection-robot) 负责 ROSOrin 的任务对接和数据回传，导航、底盘和传感器由设备已有的 ROS 2 工作空间提供。
+本仓库提供 Web、小程序、Java 后端、Robot Bridge 和检测服务。[智能巡检平台车端](https://github.com/xingbaoxie/inspection-robot) 负责 ROSOrin 的任务对接和数据回传，导航、底盘和传感器由设备已有的 ROS 2 工作空间提供。
 
 ## 本地启动
 

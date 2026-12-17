@@ -49,7 +49,7 @@
   "compileType": "miniprogram",
   "libVersion": "2.30.4",
   "appid": "wx1c7328cd369d11ba",
-  "projectname": "power-inspection-wechat",
+  "projectname": "inspection-platform-wechat",
   "condition": {},
   "editorSetting": {
     "tabIndent": "insertSpaces",
