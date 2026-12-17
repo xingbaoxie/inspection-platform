@@ -2,6 +2,10 @@ import type { RobotConnectionStatus, RobotHeartbeatStatus } from '@/types/robotH
 
 export type RobotHeartbeatListState = 'ready' | 'empty' | 'failed'
 
+export function supportsRobotLive(version?: string | null): boolean {
+  return !!version && (version.startsWith('inspection-robot/') || version.startsWith('rosorin-observer/'))
+}
+
 const CONNECTION_LABELS: Record<RobotConnectionStatus, string> = {
   CONNECTED: '已连接',
   OFFLINE: '离线',

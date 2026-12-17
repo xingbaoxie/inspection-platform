@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RobotHeartbeatStatus } from '@/types/robotHeartbeat'
-import { connectionLabel, heartbeatListState, heartbeatVisual, offlineReasonLabel } from './robotHeartbeatStatus'
+import { connectionLabel, heartbeatListState, heartbeatVisual, offlineReasonLabel, supportsRobotLive } from './robotHeartbeatStatus'
 
 const base: RobotHeartbeatStatus = {
   robotId: 'robot-001',
@@ -11,6 +11,14 @@ const base: RobotHeartbeatStatus = {
 }
 
 describe('robotHeartbeatStatus', () => {
+  it('新旧车端心跳均可启用实时预览，缺失或其他版本保持关闭', () => {
+    expect(supportsRobotLive('inspection-robot/1')).toBe(true)
+    expect(supportsRobotLive('rosorin-observer/1')).toBe(true)
+    expect(supportsRobotLive('inspection-robot-sim/1')).toBe(false)
+    expect(supportsRobotLive(null)).toBe(false)
+    expect(supportsRobotLive()).toBe(false)
+  })
+
   it('显示在线与离线状态', () => {
     expect(heartbeatVisual(base)).toBe('success')
     expect(connectionLabel('CONNECTED')).toBe('已连接')

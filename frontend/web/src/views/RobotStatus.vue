@@ -104,7 +104,7 @@
           <el-descriptions-item label="运行状态">{{ selected.robotState || '-' }}</el-descriptions-item>
           <el-descriptions-item label="诊断摘要">{{ selected.diagnosticSummary || '-' }}</el-descriptions-item>
         </el-descriptions>
-        <section v-if="selected.softwareVersion?.startsWith('rosorin-observer/')" aria-label="相机预览">
+        <section v-if="supportsRobotLive(selected.softwareVersion)" aria-label="相机预览">
           <h3>实车健康</h3>
           <p v-if="unavailable">实时接口离线</p>
           <el-descriptions v-else :column="1" border size="small">
@@ -131,7 +131,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import { useRobotLive } from '@/composables/useRobotLive'
 import { resourcesApi } from '@/api/resources'
 import type { RobotConnectionStatus, RobotHeartbeatStatus } from '@/types/robotHeartbeat'
-import { connectionLabel, heartbeatListState, heartbeatVisual, offlineReasonLabel } from '@/utils/robotHeartbeatStatus'
+import { connectionLabel, heartbeatListState, heartbeatVisual, offlineReasonLabel, supportsRobotLive } from '@/utils/robotHeartbeatStatus'
 
 const pageSize = 20
 const items = ref<RobotHeartbeatStatus[]>([])
@@ -145,7 +145,7 @@ const refreshedAt = ref<string>()
 const drawerOpen = ref(false)
 const selected = ref<RobotHeartbeatStatus>()
 
-const liveId = computed(() => drawerOpen.value && selected.value?.softwareVersion?.startsWith('rosorin-observer/') ? selected.value.robotId : '')
+const liveId = computed(() => drawerOpen.value && selected.value && supportsRobotLive(selected.value.softwareVersion) ? selected.value.robotId : '')
 const { state: live, unavailable } = useRobotLive(liveId)
 const sensors = [['里程计','/odom'], ['IMU','/imu'], ['激光雷达','/scan_raw'], ['RGB','/ascamera/camera_publisher/rgb0/image']]
 function freshness(age?: number) {

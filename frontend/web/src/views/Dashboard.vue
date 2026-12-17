@@ -185,6 +185,7 @@ import ChartCard from '@/components/ChartCard.vue'
 import DashboardResults from '@/components/DashboardResults.vue'
 import { resourcesApi } from '@/api/resources'
 import { http } from '@/api/http'
+import { supportsRobotLive } from '@/utils/robotHeartbeatStatus'
 import type { LiveState } from '@/composables/useRobotLive'
 import { usePermission } from '@/composables/usePermission'
 import { useAuthStore } from '@/stores/auth'
@@ -414,7 +415,7 @@ async function loadVoltage() {
   if (can('robot:manage'))
     await Promise.all(
       robots.value.map(async ({ robot, online }) => {
-        if (!online || !heartbeat.byRobotId.get(robot.id)?.softwareVersion?.startsWith('rosorin-observer/')) return
+        if (!online || !supportsRobotLive(heartbeat.byRobotId.get(robot.id)?.softwareVersion)) return
         try {
           const data = await http.get<LiveState>(
             '/robots/' + encodeURIComponent(robot.id) + '/live?known=' + (revisions.get(robot.id) ?? '')

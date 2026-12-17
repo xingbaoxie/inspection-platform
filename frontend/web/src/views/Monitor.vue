@@ -167,7 +167,7 @@ import {
   mappingStatusLabel,
   nav2StatusLabel,
 } from '@/utils/robotStatus'
-import { connectionLabel } from '@/utils/robotHeartbeatStatus'
+import { connectionLabel, supportsRobotLive } from '@/utils/robotHeartbeatStatus'
 
 
 const router = useRouter()
@@ -218,7 +218,7 @@ const displayRoute = computed(() => {
 })
 
 const liveId = computed(() => heartbeatStatus.value?.robotId === selectedRobotId.value &&
-  heartbeatStatus.value?.softwareVersion?.startsWith('rosorin-observer/') ? selectedRobotId.value : '')
+  supportsRobotLive(heartbeatStatus.value?.softwareVersion) ? selectedRobotId.value : '')
 const { state: liveState, snapshot: liveMap, unavailable: liveUnavailable } = useRobotLive(liveId)
 const plannedMap = ref<MapAsset>()
 const savedMap = computed(() => liveId.value && !liveMap.value ? plannedMap.value : undefined)
