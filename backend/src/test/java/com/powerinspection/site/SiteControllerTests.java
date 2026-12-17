@@ -33,7 +33,7 @@ class SiteControllerTests {
   private String login() throws Exception {
     String response = mockMvc.perform(post("/api/v1/auth/login")
         .contentType(MediaType.APPLICATION_JSON)
-        .content("{\"username\":\"admin\",\"password\":\"Admin@123\",\"remember\":true}"))
+        .content("{\"username\":\"admin\",\"password\":\"Aa123456\",\"remember\":true}"))
       .andExpect(status().isOk())
       .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     JsonNode root = objectMapper.readTree(response);

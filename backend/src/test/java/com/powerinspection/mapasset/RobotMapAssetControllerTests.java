@@ -68,7 +68,7 @@ class RobotMapAssetControllerTests {
     mockMvc.perform(upload("bad-key", "robot-001").header("Authorization", "Bearer wrong"))
       .andExpect(status().isUnauthorized());
 
-    String userToken = login("dispatcher", "Disp@123");
+    String userToken = login("dispatcher", "Aa123456");
     mockMvc.perform(upload("jwt-key", "robot-001").header("Authorization", bearer(userToken)))
       .andExpect(status().isUnauthorized());
 
@@ -106,7 +106,7 @@ class RobotMapAssetControllerTests {
       .andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     String mapId = objectMapper.readTree(response).path("data").path("id").asText();
 
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     mockMvc.perform(get("/api/v1/map-assets/{id}", mapId).header("Authorization", bearer(token)))
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.data.filesReady").value(true));
@@ -157,7 +157,7 @@ class RobotMapAssetControllerTests {
     assertEquals("SUCCEEDED", robotMapUploadRepository
       .findByRobotIdAndIdempotencyKey("robot_001", key).orElseThrow().getStatus());
 
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
   }
 
   @Test
@@ -195,7 +195,7 @@ class RobotMapAssetControllerTests {
       "yamlSha256", "a".repeat(64),
       "pgmSha256", "b".repeat(64)
     )));
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
 
     mockMvc.perform(get("/api/v1/map-assets/{id}", mapId).header("Authorization", bearer(token)))
       .andExpect(status().isOk())
@@ -265,7 +265,7 @@ class RobotMapAssetControllerTests {
 
   @Test
   void newMapIsImmediatelySelectableAndAnotherUploadPreservesPublishedReferences() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String approvedMapId = uploadMap(key());
     String routeId = "route_robot_map_" + suffix();
     mockMvc.perform(post("/api/v1/routes").header("Authorization", bearer(token))

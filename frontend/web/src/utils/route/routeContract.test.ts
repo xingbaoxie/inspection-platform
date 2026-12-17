@@ -8,7 +8,7 @@ import { mergeManagedRouteFields } from './templateMerge'
 import { validateRouteDocument } from './validation'
 
 function fixture(group: 'valid' | 'invalid', name: string): unknown {
-  const path = fileURLToPath(new URL(`../../../../../contracts/route-v3/${group}/${name}`, import.meta.url))
+  const path = fileURLToPath(new URL(`../../../../../scripts/test/fixtures/route-v3/${group}/${name}`, import.meta.url))
   return JSON.parse(readFileSync(path, 'utf8')) as unknown
 }
 

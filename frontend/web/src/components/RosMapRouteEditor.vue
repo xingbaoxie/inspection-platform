@@ -1,23 +1,8 @@
 <template>
-  <div class="ros-route-editor" :class="{ embedded }" @dragenter.prevent @dragover.prevent @drop.prevent="onDrop">
+  <div class="ros-route-editor" :class="{ embedded, mapOnly }" @dragenter.prevent @dragover.prevent @drop.prevent="onDrop">
     <section class="workspace">
       <div class="toolbar">
-        <input ref="yamlInputRef" type="file" accept=".yaml,.yml,.pgm,text/yaml,image/x-portable-graymap" multiple hidden @change="onMapFilesChange" />
-        <input ref="pgmInputRef" type="file" accept=".pgm,image/x-portable-graymap" hidden @change="onPgmChange" />
         <input ref="jsonInputRef" type="file" accept=".json,application/json" hidden @change="onJsonChange" />
-        <div class="toolbar-group">
-          <el-dropdown trigger="click" @command="handleUploadCommand">
-            <el-button size="small" plain><el-icon><Upload /></el-icon>上传地图<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="yaml">上传 YAML + PGM</el-dropdown-item>
-                <el-dropdown-item command="pgm">上传 PGM</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-          <el-button size="small" plain @click="jsonInputRef?.click()"><el-icon><Download /></el-icon>导入路线</el-button>
-        </div>
-        <el-divider direction="vertical" />
         <div class="toolbar-group">
           <el-button size="small" plain title="适应窗口" @click="fitMapToScreen"><el-icon><FullScreen /></el-icon>适应窗口</el-button>
           <el-button size="small" plain title="原始比例" @click="fitToScreen"><el-icon><ScaleToOriginal /></el-icon>原始比例</el-button>
@@ -25,7 +10,7 @@
           <el-button size="small" plain title="缩小" aria-label="缩小" @click="zoomOut"><el-icon><ZoomOut /></el-icon></el-button>
         </div>
         <slot name="view-controls" />
-        <div class="mode-group">
+        <div v-if="!mapOnly && !navigating && !calibration" class="mode-group">
           <button type="button" :class="{ active: mode === 'select' }" title="选择并拖动对象" @click="activateMode('select')"><el-icon><Mouse /></el-icon><span>选择</span></button>
           <button type="button" :class="{ active: mode === 'start' }" title="设置路线起点" @click="activateMode('start')"><el-icon><Flag /></el-icon><span>起点</span></button>
           <button type="button" :class="{ active: mode === 'target' }" title="添加巡检点" @click="activateMode('target')"><el-icon><MapLocation /></el-icon><span>巡检点</span></button>
@@ -42,6 +27,7 @@
       <div ref="wrapRef" class="map-wrap">
         <canvas
           ref="canvasRef"
+          :style="{ cursor: calibrationCursor }"
           @mousedown="onMouseDown"
           @mouseleave="onMouseLeave"
           @wheel="onWheel"
@@ -49,8 +35,8 @@
         />
         <div v-if="!mapLoaded" class="map-empty">
           <div class="map-empty-inner">
-            <strong>加载 ROS 地图</strong>
-            <span>拖入 YAML + PGM，或点击上方按钮导入</span>
+            <strong>请选择地图资产</strong>
+            <span>从左侧选择用于标注的地图</span>
           </div>
         </div>
       </div>
@@ -58,11 +44,36 @@
       <div class="hud">
         <span>{{ mapInfo }}</span>
         <span>{{ cursorInfo }}</span>
-        <span v-if="visibleLiveOverlay" class="route-live-legend"><i />机器人当前位置 <i v-if="visibleLiveOverlay.scan.length" class="scan-dot" /><template v-if="visibleLiveOverlay.scan.length">雷达扫描点</template></span>
+        <span v-if="calibration">校正定位 · 雷达扫描</span>
+        <span v-else-if="visibleLiveOverlay || navigating" class="route-live-legend">
+          <template v-if="visibleLiveOverlay">
+            <i />机器人
+            <template v-if="visibleLiveOverlay.scan.length"><i class="scan-dot" />雷达扫描点</template>
+            <template v-else>等待雷达扫描</template>
+          </template>
+          <span v-if="navigating">{{ visibleLiveOverlay?.execution?.plan ? 'Nav2 全局规划' : '暂无可核验路径' }}</span>
+          <span v-else-if="visibleLiveOverlay?.preview" class="route-order preview-order">预览路径</span>
+          <span v-else class="route-order">巡检顺序</span>
+        </span>
       </div>
     </section>
 
-    <aside class="sidebar">
+    <aside v-if="navigating || calibration" class="sidebar navigation-panel">
+      <div v-if="calibration" class="run-info">
+        <strong>校正预览</strong>
+        <dl v-if="calibration.pose" class="pose-preview">
+          <div><dt>X 坐标</dt><dd>{{ calibration.pose.x.toFixed(2) }} m</dd></div>
+          <div><dt>Y 坐标</dt><dd>{{ calibration.pose.y.toFixed(2) }} m</dd></div>
+          <div><dt>车头朝向</dt><dd>{{ (calibration.pose.yaw * 180 / Math.PI).toFixed(1) }}°</dd></div>
+        </dl>
+        <div>请将雷达点与地图边界对齐，核对车头朝向。</div>
+      </div>
+      <div v-else class="run-info">
+        <slot name="navigation-controls" />
+        <p v-if="visibleLiveOverlay?.execution?.detour">当前规划绕行较远，请核对周边障碍。</p>
+      </div>
+    </aside>
+    <aside v-show="!mapOnly && !navigating && !calibration" class="sidebar">
       <el-alert v-if="isLegacyDraft" type="warning" :closable="false" title="旧版草稿：保存后将转换为 v3，才能创建路线修订" />
       <el-tabs v-model="activeTab" class="config-tabs">
         <el-tab-pane label="对象" name="targets">
@@ -127,10 +138,10 @@
                   {{ item.name }} · {{ item.alarmMode === 'ON_FINDING' ? '命中告警 · ' + ALARM_SEVERITY_LABELS[item.alarmSeverity ?? 'MEDIUM'] : '不告警' }}
                 </small>
               </template>
-              <el-button size="small" @click="orientTarget(selectedTarget.id)"><el-icon><Position /></el-icon>在地图上设置朝向</el-button>
             </div>
           </template>
 
+          <slot name="point-controls" :point="selectedTarget" :detection-template="activeTemplate" />
           <p class="status" :class="targetStatus.kind">{{ targetStatus.text }}</p>
         </el-tab-pane>
 
@@ -138,20 +149,10 @@
           <div class="edit-block">
             <label>名称<el-input v-model="form.startName" size="small" @change="syncForm" /></label>
             <div class="grid-3">
-              <label>x<el-input-number v-model="form.startX" size="small" :step="0.001" controls-position="right" @change="syncForm" /></label>
-              <label>y<el-input-number v-model="form.startY" size="small" :step="0.001" controls-position="right" @change="syncForm" /></label>
+              <label>x<el-input-number v-model="form.startX" size="small" :step="0.001" controls-position="right" @change="onFormFieldChange('startX', form.startX)" /></label>
+              <label>y<el-input-number v-model="form.startY" size="small" :step="0.001" controls-position="right" @change="onFormFieldChange('startY', form.startY)" /></label>
               <label>yaw<el-input-number v-model="form.startYaw" size="small" :step="0.001" controls-position="right" @change="syncForm" /></label>
             </div>
-            <el-checkbox v-model="form.publishInitialPose" @change="syncForm">发布 /initialpose</el-checkbox>
-            <el-collapse>
-              <el-collapse-item title="高级选项" name="advanced">
-                <div class="grid-3">
-                  <label>cov x<el-input-number v-model="form.covX" size="small" :step="0.0001" controls-position="right" @change="syncForm" /></label>
-                  <label>cov y<el-input-number v-model="form.covY" size="small" :step="0.0001" controls-position="right" @change="syncForm" /></label>
-                  <label>cov yaw<el-input-number v-model="form.covYaw" size="small" :step="0.0001" controls-position="right" @change="syncForm" /></label>
-                </div>
-              </el-collapse-item>
-            </el-collapse>
           </div>
         </el-tab-pane>
 
@@ -245,9 +246,10 @@
           </template>
           <p class="status">{{ zoneStatus }}</p>
           <el-divider content-position="left">车体模型</el-divider>
-          <el-checkbox v-model="showFootprint">显示 ros2_DL Nav2 footprint</el-checkbox>
-          <el-checkbox v-model="showFootprintPadding">显示 1cm 安全边界</el-checkbox>
-          <p class="zone-help">点位会以偏心圆柱 16 边形车体轮廓校验占用栅格、未知区和禁行区。</p>
+          <small>{{ rosorinBase ? 'ROSOrin · 路线校验轮廓' : '通用轮廓' }}</small>
+          <el-checkbox v-model="showFootprint">检查选中点停车空间</el-checkbox>
+          <el-checkbox v-model="showFootprintPadding">显示校验余量</el-checkbox>
+          <p class="zone-help">按车体轮廓检查点位是否与障碍区、未知区或禁行区重叠。</p>
         </el-tab-pane>
 
         <el-tab-pane label="JSON" name="json">
@@ -265,15 +267,15 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { classifyFootprint, describeMapClass } from '@/utils/route/routeSafety'
 import { useRosMapRouteEditor } from '@/composables/useRosMapRouteEditor'
 import { resourcesApi } from '@/api/resources'
 import { ALARM_SEVERITY_LABELS } from '@/types'
-import type { DetectionTemplate, MapAssetUploadFiles } from '@/types'
+import type { DetectionTemplate } from '@/types'
 import type { RouteExecutorDocument } from '@/types/routeExecutor'
-import type { RouteOverlayMap, RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
+import type { RobotCalibration, RobotPose, RouteOverlayMap, RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import { fetchMapAssetFiles } from '@/utils/mapAsset'
 import { downloadRouteJson } from '@/utils/routeExecutorJson'
-import { rosMapImageFileName } from '@/utils/rosMap'
 
 const props = defineProps<{
   initialJson?: RouteExecutorDocument | null
@@ -281,22 +283,22 @@ const props = defineProps<{
   defaultRouteName?: string
   mapId?: string | null
   embedded?: boolean
+  mapOnly?: boolean
   liveOverlay?: RouteRobotOverlay
+  navigating?: boolean
+  rosorinBase?: boolean
+  calibration?: RobotCalibration
 }>()
 
 const emit = defineEmits<{
   change: [doc: RouteExecutorDocument]
-  mapFilesChange: [files: MapAssetUploadFiles]
+  previewPose: [pose: RobotPose]
 }>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const wrapRef = ref<HTMLElement | null>(null)
-const yamlInputRef = ref<HTMLInputElement | null>(null)
-const pgmInputRef = ref<HTMLInputElement | null>(null)
 const jsonInputRef = ref<HTMLInputElement | null>(null)
 const activeTab = ref('targets')
-const yamlSourceFile = ref<File | null>(null)
-const pgmSourceFile = ref<File | null>(null)
 const history = ref<string[]>([])
 const historyIndex = ref(-1)
 const replayingHistory = ref(false)
@@ -312,6 +314,10 @@ const editor = useRosMapRouteEditor(canvasRef, wrapRef, {
   defaultRouteName: props.defaultRouteName,
   onChange: handleEditorChange,
   liveOverlay: () => visibleLiveOverlay.value,
+  navigating: () => !!props.mapOnly || !!props.navigating,
+  rosorinBase: () => !!props.rosorinBase,
+  calibration: () => props.calibration,
+  onPreviewPose: pose => emit('previewPose', pose),
 })
 
 const {
@@ -323,9 +329,12 @@ const {
   activeZoneId,
   selectedTargetId,
   cursorInfo,
+  calibrationCursor,
   mapInfo,
   jsonPreview,
   isLegacyDraft,
+  startPlaced,
+  startHint,
   targetStatus,
   zoneStatus,
   showFootprint,
@@ -343,12 +352,10 @@ const {
   setMapAssetIdentity,
   onFormFieldChange,
   selectTarget,
-  orientTarget,
   updateTargetField,
   moveTarget,
   deleteTarget,
   clearTargets,
-  clearRouteAnnotations,
   addTargetAtCenter,
   addKeepoutZone,
   selectZone,
@@ -357,7 +364,6 @@ const {
   clearZonePoints,
   updateZoneField,
   updateZonePoint,
-  handleDroppedFiles,
   onMouseDown,
   onMouseLeave,
   onWheel,
@@ -391,16 +397,12 @@ function setInspectionAction(action: string) {
 
 const canDeleteSelection = computed(() => activeTab.value === 'targets' ? Boolean(selectedTarget.value) : activeTab.value === 'keepout' ? Boolean(activeKeepoutZone.value) : false)
 
-function hasRouteAnnotations() {
-  return targets.value.length > 0
-    || keepoutZones.value.some(zone => zone.polygon.length > 0)
-    || Math.abs(form.startX) > Number.EPSILON
-    || Math.abs(form.startY) > Number.EPSILON
-    || Math.abs(form.startYaw) > Number.EPSILON
+function historyEntry(document: RouteExecutorDocument) {
+  return JSON.stringify({ document, startPlaced: startPlaced.value })
 }
 
 function resetHistory(document: RouteExecutorDocument | null | undefined) {
-  history.value = document ? [JSON.stringify(document as unknown)] : []
+  history.value = document ? [historyEntry(document)] : []
   historyIndex.value = document ? 0 : -1
   replayingHistory.value = false
 }
@@ -411,7 +413,7 @@ function handleEditorChange(document: RouteExecutorDocument) {
     replayingHistory.value = false
     return
   }
-  const serialized = JSON.stringify(document as unknown)
+  const serialized = historyEntry(document)
   const current = history.value[historyIndex.value]
   if (current === serialized) return
   const nextHistory = [...history.value.slice(0, historyIndex.value + 1), serialized].slice(-50)
@@ -426,18 +428,19 @@ function activateMode(next: typeof mode.value) {
   if (next === 'keepout') activeTab.value = 'keepout'
 }
 
-function undo() {
-  if (!canUndo.value) return
-  historyIndex.value -= 1
+function restoreHistory(index: number) {
+  const entry = JSON.parse(history.value[index])
+  historyIndex.value = index
   replayingHistory.value = true
-  importRouteJson(JSON.parse(history.value[historyIndex.value]) as RouteExecutorDocument)
+  importRouteJson(entry.document, true, entry.startPlaced)
+}
+
+function undo() {
+  if (canUndo.value) restoreHistory(historyIndex.value - 1)
 }
 
 function redo() {
-  if (!canRedo.value) return
-  historyIndex.value += 1
-  replayingHistory.value = true
-  importRouteJson(JSON.parse(history.value[historyIndex.value]) as RouteExecutorDocument)
+  if (canRedo.value) restoreHistory(historyIndex.value + 1)
 }
 
 async function deleteSelection() {
@@ -460,30 +463,8 @@ function onRouteIdChange() {
   emit('change', exportDocument())
 }
 
-function handleUploadCommand(command: string) {
-  if (command === 'yaml') yamlInputRef.value?.click()
-  if (command === 'pgm') pgmInputRef.value?.click()
-}
-
-function rememberMapFiles(files: FileList | File[]) {
-  const selected = Array.from(files)
-  const yaml = selected.find((file) => /\.ya?ml$/i.test(file.name))
-  const pgm = selected.find((file) => /\.pgm$/i.test(file.name))
-  if (yaml) yamlSourceFile.value = yaml
-  if (pgm) pgmSourceFile.value = pgm
-  const expectedPgmName = rosMapImageFileName(map.image).toLowerCase()
-  if (pgmSourceFile.value && pgmSourceFile.value.name.toLowerCase() !== expectedPgmName) {
-    pgmSourceFile.value = null
-  }
-  if (yamlSourceFile.value && pgmSourceFile.value) {
-    emit('mapFilesChange', { yaml: yamlSourceFile.value, pgm: pgmSourceFile.value })
-  }
-}
-
-async function syncMapIdentity(imageSha256?: string) {
+function syncMapIdentity(imageSha256: string) {
   if (!map.yamlName || !map.width || !map.height) return
-  const source = pgmSourceFile.value
-  const hash = imageSha256 ?? (source ? await sha256(await source.arrayBuffer()) : '')
   setMapAssetIdentity({
     yaml: map.yamlName,
     image: map.image,
@@ -491,13 +472,8 @@ async function syncMapIdentity(imageSha256?: string) {
     origin: [...map.origin] as [number, number, number],
     width: map.width,
     height: map.height,
-    image_sha256: hash,
+    image_sha256: imageSha256,
   })
-}
-
-async function sha256(buffer: ArrayBuffer): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', buffer)
-  return Array.from(new Uint8Array(digest), (value) => value.toString(16).padStart(2, '0')).join('')
 }
 
 async function loadPersistedMap(mapId?: string | null) {
@@ -508,17 +484,13 @@ async function loadPersistedMap(mapId?: string | null) {
   try {
     const files = await fetchMapAssetFiles(mapId)
     if (version !== mapLoadVersion) return
-    const yamlFile = new File([files.yamlText], files.yamlName, { type: 'application/yaml' })
-    const pgmFile = new File([files.pgmBuffer], files.pgmName, { type: 'image/x-portable-graymap' })
     applyYamlText(files.yamlText, files.yamlName)
     applyPgmBuffer(files.pgmBuffer, files.pgmName)
-    await syncMapIdentity(files.pgmSha256)
-    if (version !== mapLoadVersion) return
+    syncMapIdentity(files.pgmSha256)
+    resetHistory(exportDocument())
     if (files.yamlSha256) {
       loadedPlatformMap.value = { id: mapId, name: files.yamlName, yamlSha256: files.yamlSha256, pgmSha256: files.pgmSha256 }
     }
-    yamlSourceFile.value = yamlFile
-    pgmSourceFile.value = pgmFile
   } catch (error) {
     if (version !== mapLoadVersion) return
     mapInfo.value = '平台地图加载失败'
@@ -526,37 +498,20 @@ async function loadPersistedMap(mapId?: string | null) {
   }
 }
 
-async function onMapFilesChange(event: Event) {
-  const input = event.target as HTMLInputElement
-  const files = input.files
-  if (!files?.length) return
-  try {
-    ++mapLoadVersion
-    loadedPlatformMap.value = undefined
-    clearRouteAnnotations()
-    await handleDroppedFiles(files)
-    rememberMapFiles(files)
-    await syncMapIdentity()
-    ElMessage.success(mapLoaded.value ? 'YAML/PGM 地图已导入' : `YAML 已导入，请继续选择 ${map.image}`)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    input.value = ''
-  }
+async function importRouteFile(file: File) {
+  const doc = JSON.parse(await file.text())
+  if (props.mapOnly || props.navigating || props.calibration) return
+  if (props.mapId && loadedPlatformMap.value?.id !== props.mapId) throw new Error('请等待地图加载完成')
+  if (props.mapId && doc?.version !== 3) throw new Error('无法核对旧版路线的地图，请导入含地图身份的 v3 路线')
+  importRouteJson(doc)
 }
 
-async function onPgmChange(event: Event) {
+async function onJsonChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
   try {
-    ++mapLoadVersion
-    loadedPlatformMap.value = undefined
-    clearRouteAnnotations()
-    applyPgmBuffer(await file.arrayBuffer(), file.name)
-    rememberMapFiles([file])
-    await syncMapIdentity()
-    ElMessage.success('PGM 地图已导入')
+    await importRouteFile(file)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -564,40 +519,20 @@ async function onPgmChange(event: Event) {
   }
 }
 
-async function onJsonChange(event: Event) {
-  const file = (event.target as HTMLInputElement).files?.[0]
-  if (!file) return
+async function onDrop(event: DragEvent) {
+  if (props.mapOnly || props.calibration || props.navigating) return
+  const files = Array.from(event.dataTransfer?.files ?? [])
+  if (files.some(file => /\.ya?ml$|\.pgm$/i.test(file.name))) {
+    ElMessage.warning('请在建图管理的「地图与场景」中导入地图')
+    return
+  }
+  const routeFiles = files.filter(file => /\.json$/i.test(file.name))
+  if (!routeFiles.length) return
   try {
-    importRouteJson(JSON.parse(await file.text()))
-    emit('change', exportDocument())
+    for (const file of routeFiles) await importRouteFile(file)
+    ElMessage.success('路线 JSON 已导入')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : String(error))
-  }
-}
-
-async function onDrop(event: DragEvent) {
-  if (event.dataTransfer?.files?.length) {
-    try {
-      const files = Array.from(event.dataTransfer.files)
-      const mapFiles = files.filter((file) => /\.ya?ml$|\.pgm$/i.test(file.name))
-      const routeFiles = files.filter((file) => /\.json$/i.test(file.name))
-      if (mapFiles.length) {
-        ++mapLoadVersion
-        loadedPlatformMap.value = undefined
-        clearRouteAnnotations()
-      }
-      await handleDroppedFiles(mapFiles)
-      rememberMapFiles(mapFiles)
-      if (mapFiles.length) await syncMapIdentity()
-      for (const file of routeFiles) importRouteJson(JSON.parse(await file.text()))
-      if (mapFiles.length) {
-        ElMessage.success(mapLoaded.value ? '地图文件已导入' : `YAML 已导入，请继续选择 ${map.image}`)
-      } else if (routeFiles.length) {
-        ElMessage.success('路线 JSON 已导入')
-      }
-    } catch (error) {
-      ElMessage.error(error instanceof Error ? error.message : String(error))
-    }
   }
 }
 
@@ -620,6 +555,10 @@ function downloadJson() {
 }
 
 function ensureExportable() {
+  if (startHint.value) {
+    ElMessage.warning(startHint.value)
+    return false
+  }
   const problems = validateForExport()
   if (!problems.length) return true
   ElMessage.error(`不能保存或导出路线：${problems.join('；')}`)
@@ -639,28 +578,37 @@ function onZoneFieldChange(field: 'name' | 'id' | 'enabled' | 'maskPaddingM', va
 watch(() => props.mapId, (mapId) => void loadPersistedMap(mapId), { immediate: true })
 watch(() => props.initialJson, (document) => resetHistory(document ?? exportDocument()), { immediate: true })
 
+const clearanceHint = computed(() => {
+  const pose = visibleLiveOverlay.value?.pose
+  if (!props.rosorinBase || !pose || props.calibration || props.navigating) return ''
+  const kind = classifyFootprint(map, keepoutZones.value, pose, true)
+  return kind === 'free' || kind === 'unloaded' ? '' : `预计车身轮廓与${describeMapClass(kind)}重叠，请核对车位及周边净距`
+})
 defineExpose({
+  selectedTarget, targets, keepoutZones, form, clearanceHint, startHint,
   loadedPlatformMap,
   exportDocument,
   validateForExport,
   downloadJson,
   openRouteImport: () => jsonInputRef.value?.click(),
-  hasRouteAnnotations,
-  clearRouteAnnotations,
 })
 </script>
 
 <style scoped>
-.route-live-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.route-live-legend i { display: inline-block; width: 8px; height: 8px; border: 2px solid #1768f2; border-radius: 50%; }
-.route-live-legend .scan-dot { width: 6px; height: 6px; margin-left: 4px; border: 0; background: #c04b22; }
+.route-live-legend { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; }
+.route-live-legend i { width: 10px; height: 10px; background: #00796b; clip-path: polygon(0 0, 100% 50%, 0 100%, 20% 50%); }
+.route-live-legend .scan-dot { width: 6px; height: 6px; margin-left: 4px; clip-path: none; background: #c04b22; }
+.route-order::before { content: ''; display: inline-block; width: 16px; margin: 0 6px 0 2px; vertical-align: middle; border-top: 2px dashed #2563eb; }
 
+.route-order.preview-order::before { border-top: 3px solid #6946d1; }
 .ros-route-editor {
   display: grid;
   grid-template-columns: minmax(420px, 1fr) 340px;
   gap: 0;
   height: clamp(520px, 72vh, 780px);
 }
+
+.ros-route-editor.mapOnly { grid-template-columns: minmax(0, 1fr); }
 
 .ros-route-editor.embedded {
   min-height: 0;
@@ -1033,14 +981,14 @@ label {
 
 .workspace {
   position: relative;
-  grid-template-rows: 47px minmax(0, 1fr) 34px;
+  grid-template-rows: auto minmax(0, 1fr) 34px;
   background: #e9edf2;
 }
 
 .toolbar {
   position: relative;
   z-index: 4;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
   padding: 8px 10px;
   border-bottom-color: #dbe3ed;
@@ -1050,10 +998,6 @@ label {
 .toolbar-group {
   min-width: 0;
   gap: 6px;
-}
-
-.toolbar-group:nth-of-type(2) {
-  margin-left: auto;
 }
 
 .toolbar :deep(.el-button) {
@@ -1071,7 +1015,7 @@ label {
 .mode-group {
   position: absolute;
   z-index: 5;
-  top: 57px;
+  top: calc(100% + 10px);
   left: 8px;
   display: grid;
   width: 84px;
@@ -1309,7 +1253,7 @@ label {
   }
 
   .mode-group {
-    top: 57px;
+    top: calc(100% + 10px);
     width: 78px;
   }
 
@@ -1319,7 +1263,7 @@ label {
 }
 
 @media (max-width: 680px) {
-  .toolbar-group:nth-of-type(2) {
+  .toolbar-group {
     display: none;
   }
 
@@ -1340,4 +1284,21 @@ label {
     display: none;
   }
 }
+.pose-preview {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 10px 0;
+  padding: 10px;
+  background: #f1f6ff;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.pose-preview dt { color: #526580; font-size: 12px; }
+.pose-preview dd { margin: 2px 0 0; font-weight: 600; white-space: nowrap; }
+.pose-preview div:last-child dd { color: #2563eb; }
+.sidebar.navigation-panel { overflow-y: auto; }
+.navigation-panel .run-info { position: sticky; top: 0; z-index: 1; background: #fff; }
+.run-info { padding: 16px; font-size: 13px; color: #334155; line-height: 1.6; border-bottom: 1px solid #e2e8f0; }
+.run-info p { margin: 10px 0 0; color: #b45309; }
 </style>

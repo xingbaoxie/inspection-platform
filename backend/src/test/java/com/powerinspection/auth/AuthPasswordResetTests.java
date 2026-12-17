@@ -35,7 +35,7 @@ class AuthPasswordResetTests {
     String phone = "13900001111";
 
     String loginBody = mockMvc.perform(post("/api/v1/auth/login")
-        .contentType(MediaType.APPLICATION_JSON).content(json("username", "admin", "password", "Admin@123")))
+        .contentType(MediaType.APPLICATION_JSON).content(json("username", "admin", "password", "Aa123456")))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     String token = objectMapper.readTree(loginBody).path("data").path("token").asText();
     mockMvc.perform(post("/api/v1/users").header("Authorization", "Bearer " + token)

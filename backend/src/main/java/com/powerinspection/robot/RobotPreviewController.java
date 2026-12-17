@@ -53,7 +53,7 @@ public class RobotPreviewController {
     var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(3)).GET().build();
     long started = System.nanoTime();
     try {
-      var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+      var response = RobotHttpRead.get(client, request, HttpResponse.BodyHandlers.ofByteArray());
       if (response.statusCode() == 200) {
         JsonNode data = mapper.readTree(response.body());
         long elapsed = (System.nanoTime() - started) / 1_000_000;
@@ -85,7 +85,7 @@ public class RobotPreviewController {
     if (!id.equals(robotId) || snapshotUrl.isBlank()) return ResponseEntity.notFound().build();
     var request = HttpRequest.newBuilder(URI.create(snapshotUrl)).timeout(Duration.ofSeconds(3)).GET().build();
     try {
-      var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+      var response = RobotHttpRead.get(client, request, HttpResponse.BodyHandlers.ofByteArray());
       if (response.statusCode() == 200 && response.headers().firstValue("Content-Type").orElse("").equals("image/jpeg")) {
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).cacheControl(CacheControl.noStore())
             .header("X-Source-Stamp-Ns", response.headers().firstValue("X-Source-Stamp-Ns").orElse(""))

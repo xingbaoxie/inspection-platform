@@ -53,9 +53,9 @@ class AgentControllerTests {
 
   @BeforeEach
   void setUpData() {
-    saveUser("agent_controller_dispatcher", "dispatcher", "Disp@123", UserRole.DISPATCHER);
+    saveUser("agent_controller_dispatcher", "dispatcher", "Aa123456", UserRole.DISPATCHER);
     saveUser("agent_controller_approver", "approver", "Appr@123", UserRole.ADMIN);
-    saveUser("agent_controller_viewer", "viewer", "View@123", UserRole.VIEWER);
+    saveUser("agent_controller_viewer", "viewer", "Aa123456", UserRole.VIEWER);
     saveAlarm(HIGH_ALARM_ID, "HIGH", "agent controller high alarm");
     saveAlarm(MEDIUM_ALARM_ID, "MEDIUM", "agent controller medium alarm");
   }
@@ -67,7 +67,7 @@ class AgentControllerTests {
             new AgentLlmAnalysis(
                 "HIGH", "检测到未佩戴安全帽，存在现场作业风险。", List.of("创建工单安排现场复核"), List.of("告警证据"), 0.82));
 
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String approverToken = login("approver", "Appr@123");
     String created =
         mockMvc
@@ -137,7 +137,7 @@ class AgentControllerTests {
 
   @Test
   void viewerCannotRunAgent() throws Exception {
-    String token = login("viewer", "View@123");
+    String token = login("viewer", "Aa123456");
     mockMvc
         .perform(
             post("/api/v1/agents/sessions")
@@ -153,7 +153,7 @@ class AgentControllerTests {
         .willReturn(
             new AgentLlmAnalysis("MEDIUM", "告警需要复核。", List.of("查看告警图像"), List.of("告警证据"), 0.7));
 
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String created =
         mockMvc
             .perform(

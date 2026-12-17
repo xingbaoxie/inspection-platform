@@ -39,7 +39,7 @@ class TaskMutationControllerTests {
 
   @Test
   void createRejectsServerManagedFields() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String routeId = ensureRoute();
 
     try {
@@ -73,7 +73,7 @@ class TaskMutationControllerTests {
     String routeId = "route_mut_" + suffix;
     String robotId = "robot_mut_" + suffix;
     String taskId = "task_mut_" + suffix;
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     ensureFixtures(routeId, robotId);
 
     try {
@@ -125,7 +125,7 @@ class TaskMutationControllerTests {
     String routeId = "route_meta_" + suffix;
     String robotId = "robot_meta_" + suffix;
     String taskId = "task_meta_" + suffix;
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     ensureFixtures(routeId, robotId);
 
     try {
@@ -173,7 +173,7 @@ class TaskMutationControllerTests {
     String routeId = "route_idov_" + suffix;
     String robotId = "robot_idov_" + suffix;
     String taskId = "task_idov_" + suffix;
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     ensureFixtures(routeId, robotId);
 
     try {
@@ -233,7 +233,7 @@ class TaskMutationControllerTests {
 
   @Test
   void createRejectsClientSiteId() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String routeId = ensureRoute();
     try {
       mockMvc

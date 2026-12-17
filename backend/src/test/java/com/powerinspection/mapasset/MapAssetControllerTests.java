@@ -36,7 +36,7 @@ class MapAssetControllerTests {
 
   @Test
   void mapAssetCanBeUploadedReferencedRestoredAndCleaned() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String routeId = "route_map_asset_test";
 
 
@@ -109,13 +109,17 @@ class MapAssetControllerTests {
       .andExpect(status().isOk());
 
     mockMvc.perform(get("/api/v1/map-assets/{id}", mapId).header("Authorization", bearer(token)))
-      .andExpect(status().isNotFound());
+      .andExpect(status().isOk());
+    mockMvc.perform(get("/api/v1/map-assets/{id}/files", mapId).header("Authorization", bearer(token)))
+      .andExpect(status().isOk());
+    mockMvc.perform(delete("/api/v1/map-assets/{id}", mapId).header("Authorization", bearer(token)))
+      .andExpect(status().is2xxSuccessful());
 
   }
 
   @Test
   void uploadRejectsYamlPgmNameMismatch() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     MockMultipartFile yaml = new MockMultipartFile(
       "yaml", "map.yaml", "application/yaml",
       "image: other.pgm\nresolution: 0.05\norigin: [0, 0, 0]\n".getBytes(StandardCharsets.UTF_8)

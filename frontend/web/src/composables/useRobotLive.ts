@@ -4,7 +4,7 @@ import type { RouteMapSnapshot } from '@/types/routeExecutor'
 
 export interface LiveState {
   scan: [number, number][]
-  navigation?: { gridSha256: string; lifecycle: Record<string, string>; amclStamp: number | null }
+  navigation?: { gridSha256: string; lifecycle: Record<string, string>; amclStamp: number | null; localizationIssue?: string }
   revision: string
   stamp: number | null
   snapshot?: RouteMapSnapshot

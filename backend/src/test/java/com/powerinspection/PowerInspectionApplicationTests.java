@@ -21,7 +21,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.powerinspection.config.ModelFileWebConfig;
 import com.powerinspection.data.DataCategory;
 import com.powerinspection.data.DataStoreService;
+import com.powerinspection.data.SeedDataInitializer;
 import com.powerinspection.task.TaskService;
+import com.powerinspection.user.UserRepository;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,13 +32,16 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
 
 @ActiveProfiles("test")
 @TestPropertySource(
@@ -52,11 +57,17 @@ class PowerInspectionApplicationTests {
 
   @Autowired DataStoreService dataStore;
 
+  @Autowired SeedDataInitializer seedDataInitializer;
+
+  @Autowired UserRepository userRepository;
+
+  @Autowired PasswordEncoder passwordEncoder;
+
   @Test
   void defaultUsersCanLoginAndRolePermissionsAreEnforced() throws Exception {
-    String adminToken = login("admin", "Admin@123");
-    String dispatcherToken = login("dispatcher", "Disp@123");
-    String viewerToken = login("viewer", "View@123");
+    String adminToken = login("admin", "Aa123456");
+    String dispatcherToken = login("dispatcher", "Aa123456");
+    String viewerToken = login("viewer", "Aa123456");
 
     mockMvc
         .perform(get("/api/v1/auth/me").header("Authorization", bearer(adminToken)))
@@ -122,18 +133,44 @@ class PowerInspectionApplicationTests {
   }
 
   @Test
+  @Transactional
+  void startupUpgradesOnlyUnchangedDemoPasswords() throws Exception {
+    var admin = userRepository.findById("user_admin").orElseThrow();
+    var viewer = userRepository.findById("user_viewer").orElseThrow();
+    admin.setPasswordHash(passwordEncoder.encode("Admin@123"));
+    viewer.setPasswordHash(passwordEncoder.encode("Custom8765"));
+    userRepository.flush();
+    String oldToken = login("admin", "Admin@123");
+
+    seedDataInitializer.run(new DefaultApplicationArguments());
+
+    assertThat(login("admin", "Aa123456")).isNotBlank();
+    assertThat(login("viewer", "Custom8765")).isNotBlank();
+    mockMvc.perform(get("/api/v1/auth/me").header("Authorization", bearer(oldToken)))
+        .andExpect(status().isUnauthorized());
+    mockMvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+            .content(json("username", "admin", "password", "Admin@123")))
+        .andExpect(status().isBadRequest());
+
+    long upgradedVersion = userRepository.findById("user_admin").orElseThrow().getTokenVersion();
+    seedDataInitializer.run(new DefaultApplicationArguments());
+    assertThat(userRepository.findById("user_admin").orElseThrow().getTokenVersion())
+        .isEqualTo(upgradedVersion);
+  }
+
+  @Test
   void loginPermissionsMatchGeneratedManifest() throws Exception {
     Path manifestPath = Path.of("..", "shared", "generated", "permissions.json");
     JsonNode manifest =
         objectMapper.readTree(Files.readString(manifestPath, StandardCharsets.UTF_8));
-    var response = mockMvc.perform(get("/api/v1/auth/me").header("Authorization", bearer(login("admin", "Admin@123"))))
+    var response = mockMvc.perform(get("/api/v1/auth/me").header("Authorization", bearer(login("admin", "Aa123456"))))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     org.junit.jupiter.api.Assertions.assertEquals(manifest.path("permissions"),
         objectMapper.readTree(response).path("data").path("permissions"));
   }
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.CsvSource({"dispatcher,Disp@123", "admin,Admin@123"})
+  @org.junit.jupiter.params.provider.CsvSource({"dispatcher,Aa123456", "admin,Aa123456"})
   void operatorCanCreateAndDispatchTask(String username, String password) throws Exception {
     String token = login(username, password);
     String routeId = "route_task_dispatch_test";
@@ -191,7 +228,7 @@ class PowerInspectionApplicationTests {
     String newPassword = "Tester456";
 
     String phone = "13800009999";
-    mockMvc.perform(post("/api/v1/users").header("Authorization", bearer(login("admin", "Admin@123")))
+    mockMvc.perform(post("/api/v1/users").header("Authorization", bearer(login("admin", "Aa123456")))
         .contentType(MediaType.APPLICATION_JSON).content(json("username", username, "password", password,
             "displayName", "测试用户", "phone", phone, "roleIds", List.of("VIEWER"))))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.user.username").value(username))
@@ -260,8 +297,8 @@ class PowerInspectionApplicationTests {
 
   @Test
   void apiSectionCrudResourcesAreCovered() throws Exception {
-    String adminToken = login("admin", "Admin@123");
-    String dispatcherToken = login("dispatcher", "Disp@123");
+    String adminToken = login("admin", "Aa123456");
+    String dispatcherToken = login("dispatcher", "Aa123456");
 
 
 
@@ -404,8 +441,8 @@ class PowerInspectionApplicationTests {
 
   @Test
   void taskAlarmWorkOrderRecordNotificationApisWork() throws Exception {
-    String dispatcherToken = login("dispatcher", "Disp@123");
-    String adminToken = login("admin", "Admin@123");
+    String dispatcherToken = login("dispatcher", "Aa123456");
+    String adminToken = login("admin", "Aa123456");
     String routeId = "route_task_flow_test";
     ensureTestRoute(routeId);
     dataStore.upsert(

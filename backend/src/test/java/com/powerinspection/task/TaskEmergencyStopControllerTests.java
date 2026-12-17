@@ -43,8 +43,8 @@ class TaskEmergencyStopControllerTests {
     String routeId = "route_estop_" + suffix;
     String robotId = "robot_estop_" + suffix;
     String taskId = "task_estop_" + suffix;
-    String dispatcherToken = login("dispatcher", "Disp@123");
-    String adminToken = login("admin", "Admin@123");
+    String dispatcherToken = login("dispatcher", "Aa123456");
+    String adminToken = login("admin", "Aa123456");
     ensureFixtures(routeId, robotId);
 
     try {
@@ -109,8 +109,8 @@ class TaskEmergencyStopControllerTests {
     String routeId = "route_estop_perm_" + suffix;
     String robotId = "robot_estop_perm_" + suffix;
     String taskId = "task_estop_perm_" + suffix;
-    String adminToken = login("admin", "Admin@123");
-    String dispatcherToken = login("dispatcher", "Disp@123");
+    String adminToken = login("admin", "Aa123456");
+    String dispatcherToken = login("dispatcher", "Aa123456");
     ensureFixtures(routeId, robotId);
 
     try {

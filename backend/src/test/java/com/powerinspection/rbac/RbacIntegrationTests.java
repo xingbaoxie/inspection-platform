@@ -28,7 +28,7 @@ class RbacIntegrationTests {
 
   @Test
   void provisioningUsesRolesAndRevocationAppliesToExistingAccessTokens() throws Exception {
-    String admin = login("admin", "Admin@123");
+    String admin = login("admin", "Aa123456");
     String suffix = UUID.randomUUID().toString().substring(0, 8);
     String role = data(ok(post("/api/v1/roles"), admin,
         Map.of("name", "巡检计划", "code", "PLAN_" + suffix))).path("role").path("id").asText();
@@ -68,8 +68,8 @@ class RbacIntegrationTests {
 
   @Test
   void hidingMenusDoesNotRevokePageGrantsAndRegistrationStaysClosed() throws Exception {
-    String admin = login("admin", "Admin@123");
-    String token = login("viewer", "View@123");
+    String admin = login("admin", "Aa123456");
+    String token = login("viewer", "Aa123456");
     var body = Map.of("name", "巡检记录", "parentId", "data", "icon", "Document", "routeKey", "records",
         "sortOrder", 13, "visible", false);
     try {

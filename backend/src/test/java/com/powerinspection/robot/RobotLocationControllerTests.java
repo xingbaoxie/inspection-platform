@@ -65,7 +65,7 @@ class RobotLocationControllerTests {
     heartbeatService.applyBridgeSnapshot(snapshot, now);
     locationService.applySnapshot(snapshot, now);
 
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
 
     mockMvc.perform(get("/api/v1/robots/{id}/location", ROBOT_ID).header("Authorization", bearer(token)))
         .andExpect(status().isOk())
@@ -151,7 +151,7 @@ class RobotLocationControllerTests {
     heartbeatService.applyBridgeSnapshot(snapshot, now);
     locationService.applySnapshot(snapshot, now);
 
-    String token = login("viewer", "View@123");
+    String token = login("viewer", "Aa123456");
 
     mockMvc.perform(get("/api/v1/robots/{id}/location", ROBOT_ID).header("Authorization", bearer(token)))
         .andExpect(status().isOk());
@@ -162,7 +162,7 @@ class RobotLocationControllerTests {
 
   @Test
   void trackRejectsNonPositiveLimit() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
 
     mockMvc.perform(get("/api/v1/robots/{id}/track", ROBOT_ID)
             .header("Authorization", bearer(token))

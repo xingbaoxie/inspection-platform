@@ -53,7 +53,7 @@ class RobotHeartbeatControllerTests {
   void legalHeartbeatUpdatesOnlineStatusAndReadApis() throws Exception {
     Instant now = now();
     heartbeatService.applyBridgeSnapshot(snapshot(ROBOT_ID, now, "running", "boot-current"), now);
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
 
     mockMvc.perform(get("/api/v1/robots/status")
         .header("Authorization", bearer(token))

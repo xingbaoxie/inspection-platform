@@ -244,6 +244,8 @@ def create_app() -> FastAPI:
     except json.JSONDecodeError as exc:
         raise RuntimeError("ROBOT_AUTH_TOKENS_JSON must be JSON") from exc
     platform_url = os.environ.get("PLATFORM_BASE_URL", "").rstrip("/")
+    # HTTPX otherwise loads the CA bundle even for plain HTTP requests.
+    platform_verify = httpx.URL(platform_url).scheme != "http"
     platform_token = os.environ.get("PLATFORM_BEARER_TOKEN", "")
     bridge_token = os.environ.get("BRIDGE_API_TOKEN", "")
     timeout = float(os.environ.get("BRIDGE_READ_TIMEOUT_SEC", "10"))
@@ -647,7 +649,7 @@ def create_app() -> FastAPI:
             timeout_config = httpx.Timeout(upload_read_timeout, connect=upload_connect_timeout)
             try:
                 with yaml_path.open("rb") as yaml_source, pgm_path.open("rb") as pgm_source:
-                    async with httpx.AsyncClient(timeout=timeout_config, trust_env=False) as client:
+                    async with httpx.AsyncClient(timeout=timeout_config, trust_env=False, verify=platform_verify) as client:
                         response = await client.post(
                             platform_url + "/api/v1/internal/robot-map-assets",
                             headers=headers,
@@ -750,6 +752,7 @@ def create_app() -> FastAPI:
                             connect=inspection_upload_connect_timeout,
                         ),
                         trust_env=False,
+                        verify=platform_verify,
                     ) as client:
                         response = await client.post(
                             platform_url + "/api/v1/internal/robot-inspection-images",
@@ -851,6 +854,7 @@ def create_app() -> FastAPI:
                     async with httpx.AsyncClient(
                         timeout=httpx.Timeout(scene_upload_read_timeout, connect=scene_upload_connect_timeout),
                         trust_env=False,
+                        verify=platform_verify,
                     ) as client:
                         response = await client.post(
                             platform_url + "/api/v1/internal/robot-scene-assets",
@@ -892,7 +896,7 @@ def create_app() -> FastAPI:
         try:
             reply = httpx.get(f"{platform_url}/api/v1/internal/robot-map-assets/{asset_id}/{part}",
                               headers={"Authorization": f"Bearer {platform_token}", "X-Bridge-Robot-Id": robot_id},
-                              timeout=timeout, trust_env=False)
+                              timeout=timeout, trust_env=False, verify=platform_verify)
         except httpx.HTTPError as exc:
             raise BridgeError("PLATFORM_UNREACHABLE", "map download unavailable", 503) from exc
         if reply.status_code != 200:

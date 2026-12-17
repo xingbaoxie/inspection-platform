@@ -2,11 +2,11 @@
   <div
     ref="wrapRef"
     class="ros-monitor-map"
-    :class="{ dragging: pointerState.active, picking: pickPose || !!rotation, compact }"
+    :class="{ dragging: pointerState.id !== undefined, compact }"
     @wheel.prevent="onWheel"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
-    @pointerup="onPointerUp"
+    @pointerup="cancelPointer"
     @pointercancel="cancelPointer"
   >
     <canvas ref="canvasRef" />
@@ -16,14 +16,17 @@
     </div>
     <div v-else-if="!mapReady" class="map-empty">
       <span>暂无二维建图数据</span>
-      <small>请先为当前路线关联可用的 ROS 栅格地图</small>
+      <small>{{ assetId ? '已保存地图加载失败，请检查地图文件' : '请先为当前路线关联可用的 ROS 栅格地图' }}</small>
     </div>
 
-    <div v-if="mapReady && !compact" class="map-legend" aria-label="地图图例">
-      <strong>图例</strong>
+    <div v-if="mapReady && !compact" class="map-legend" aria-label="地图图例"
+      :class="{ collapsible: collapsibleLegend, collapsed: collapsibleLegend && !legendOpen }" @pointerdown.stop>
+      <button v-if="collapsibleLegend" type="button" :aria-expanded="legendOpen" @click="legendOpen = !legendOpen">
+        图例 {{ legendOpen ? '▾' : '▸' }}
+      </button>
+      <strong v-else>图例</strong>
       <span><i class="robot-symbol" />机器人位置及朝向</span>
-      <span v-if="rotation" class="rotation-legend">紫色箭头与点 · 校正预览</span>
-      <span v-else-if="liveSnapshot">橙色点 · 当前激光回波</span>
+      <span v-if="liveSnapshot">橙色点 · 当前激光回波</span>
       <span v-if="!liveSnapshot"><i class="line completed" />已完成路线</span>
       <span v-if="!liveSnapshot"><i class="line active" />正在执行路线</span>
       <span v-if="!liveSnapshot"><i class="line pending" />待执行路线</span>
@@ -31,7 +34,7 @@
       <span v-if="!liveSnapshot"><i class="zone" />禁行区</span>
     </div>
 
-    <div v-if="mapReady && !compact" class="map-scale">{{ rotation ? '拖动车头箭头调整朝向' : pickPose ? '在自由区域按下，沿车头方向拖动' : '滚轮缩放 · 拖拽平移' }}</div>
+    <div v-if="mapReady && !compact" class="map-scale">滚轮缩放 · 拖拽平移</div>
   </div>
 </template>
 
@@ -52,7 +55,7 @@ import {
 import { fetchMapAssetFiles } from '@/utils/mapAsset'
 
 const props = withDefaults(defineProps<{
-  rotation?: MapPose & { scan: [number, number][] }
+  assetId?: string
   liveScan?: [number, number][]
   liveSnapshot?: RouteMapSnapshot
   route?: Route | null
@@ -61,8 +64,7 @@ const props = withDefaults(defineProps<{
   activeTargetId?: string | null
   alarmCheckpointIds?: string[]
   routeAbnormal?: boolean
-  pickPose?: boolean
-  posePreview?: { x: number; y: number; yaw: number }
+  collapsibleLegend?: boolean
   compact?: boolean
 }>(), {
   route: null,
@@ -74,18 +76,12 @@ const props = withDefaults(defineProps<{
   compact: false,
 })
 
-type MapPose = { x: number; y: number; yaw: number }
-const emit = defineEmits<{
-  posePicked: [pose: MapPose]
-  pickError: [message: string]
-}>()
-let gesture: { id: number; startX: number; startY: number; pose: MapPose } | undefined
-
+const legendOpen = ref(false)
 const wrapRef = ref<HTMLElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const map = reactive<RosMapState>(createDefaultMapState())
 const view = reactive({ scale: 1, offsetX: 0, offsetY: 0 })
-const pointerState = reactive({ active: false, x: 0, y: 0 })
+const pointerState = reactive<{ id?: number; x: number; y: number }>({ x: 0, y: 0 })
 const mapBitmapCanvas = document.createElement('canvas')
 let mapBitmapCtx = mapBitmapCanvas.getContext('2d')
 let resizeObserver: ResizeObserver | null = null
@@ -144,16 +140,17 @@ function loadMapFromDoc(doc: RouteExecutorDocument | null | undefined) {
 
 async function loadMapFromRoute(route: Route | null | undefined) {
   const version = ++mapLoadVersion
-  if (!route) {
+  const assetId = props.assetId || route?.mapId
+  if (!route && !assetId) {
     mapLoading.value = false
     Object.assign(map, createDefaultMapState())
     draw()
     return
   }
-  if (route.mapId) {
+  if (assetId) {
     mapLoading.value = true
     try {
-      const files = await fetchMapAssetFiles(route.mapId)
+      const files = await fetchMapAssetFiles(assetId)
       if (version !== mapLoadVersion) return
       const parsed = parsePgm(files.pgmBuffer)
       applyMapState({
@@ -174,7 +171,7 @@ async function loadMapFromRoute(route: Route | null | undefined) {
   }
   if (version !== mapLoadVersion) return
   mapLoading.value = false
-  loadMapFromDoc(route.executorJson)
+  loadMapFromDoc(route?.executorJson)
 }
 
 function orderedTargets(doc: RouteExecutorDocument): RouteTarget[] {
@@ -412,44 +409,14 @@ function render() {
     drawKeepoutZones(ctx, doc)
     drawRoute(ctx, doc)
   }
-  const preview = gesture?.pose ?? props.posePreview
-  const rotation = props.rotation
-  const scan = rotation?.scan ?? props.liveScan
-  if (scan?.length) {
-    ctx.save()
-    if (rotation && preview) {
-      const center = mapToPixel(map, rotation.x, rotation.y)
-      ctx.translate(center.x, center.y)
-      // Canvas Y points down, so the map heading delta has the opposite sign.
-      ctx.rotate(rotation.yaw - preview.yaw)
-      ctx.translate(-center.x, -center.y)
-    }
-    ctx.fillStyle = rotation ? '#8543b3' : '#c04b22'
-    for (const [x, y] of scan) {
+  if (props.liveScan?.length) {
+    ctx.fillStyle = '#c04b22'
+    for (const [x, y] of props.liveScan) {
       const pixel = mapToPixel(map, x, y)
       ctx.fillRect(pixel.x, pixel.y, 2 / view.scale, 2 / view.scale)
     }
-    ctx.restore()
   }
-  if (!rotation) drawRobot(ctx)
-  if (preview) {
-    const point = mapToPixel(map, preview.x, preview.y)
-    ctx.save()
-    ctx.translate(point.x, point.y)
-    ctx.rotate(map.origin[2] - preview.yaw)
-    ctx.scale(1 / view.scale, 1 / view.scale)
-    ctx.strokeStyle = '#8543b3'
-    ctx.lineWidth = 3
-    ctx.beginPath()
-    ctx.arc(0, 0, 6, 0, Math.PI * 2)
-    ctx.moveTo(6, 0)
-    ctx.lineTo(28, 0)
-    ctx.lineTo(20, -6)
-    ctx.moveTo(28, 0)
-    ctx.lineTo(20, 6)
-    ctx.stroke()
-    ctx.restore()
-  }
+  drawRobot(ctx)
   ctx.restore()
 }
 
@@ -462,7 +429,7 @@ function draw() {
 }
 
 function onWheel(event: WheelEvent) {
-  if (!mapReady.value || gesture) return
+  if (!mapReady.value) return
   const wrap = wrapRef.value
   if (!wrap) return
   const rect = wrap.getBoundingClientRect()
@@ -477,51 +444,15 @@ function onWheel(event: WheelEvent) {
 }
 
 function onPointerDown(event: PointerEvent) {
-  if (!mapReady.value || event.button !== 0) return
-  if (!event.isPrimary || gesture) return
-  if (props.rotation && props.posePreview) {
-    const rect = wrapRef.value!.getBoundingClientRect()
-    const pose = props.posePreview
-    const point = mapToPixel(map, pose.x, pose.y)
-    const centerX = rect.left + view.offsetX + point.x * view.scale
-    const centerY = rect.top + view.offsetY + point.y * view.scale
-    const angle = map.origin[2] - pose.yaw
-    const tipX = centerX + 28 * Math.cos(angle)
-    const tipY = centerY + 28 * Math.sin(angle)
-    if (Math.hypot(event.clientX - tipX, event.clientY - tipY) <= 16) {
-      gesture = { id: event.pointerId, startX: centerX, startY: centerY, pose: { ...pose } }
-      wrapRef.value?.setPointerCapture(event.pointerId)
-      return
-    }
-  }
-  if (props.pickPose) {
-    const rect = wrapRef.value!.getBoundingClientRect()
-    const px = (event.clientX - rect.left - view.offsetX) / view.scale
-    const py = (event.clientY - rect.top - view.offsetY) / view.scale
-    const value = map.pixels?.[Math.floor(py) * map.width + Math.floor(px)]
-    // The live observer renders free cells as 254, unknown cells as 205.
-    if (px < 0 || py < 0 || px >= map.width || py >= map.height || value !== 254) {
-      emit('pickError', '请选择地图内的已知自由区域')
-      return
-    }
-    gesture = { id: event.pointerId, startX: event.clientX, startY: event.clientY, pose: { ...pixelToMap(map, px, py), yaw: 0 } }
-    wrapRef.value?.setPointerCapture(event.pointerId)
-    draw()
-    return
-  }
-  pointerState.active = true
+  if (!mapReady.value || event.button !== 0 || !event.isPrimary || pointerState.id !== undefined) return
+  pointerState.id = event.pointerId
   pointerState.x = event.clientX
   pointerState.y = event.clientY
   wrapRef.value?.setPointerCapture(event.pointerId)
 }
 
 function onPointerMove(event: PointerEvent) {
-  if (gesture?.id === event.pointerId) {
-    updateHeading(event)
-    draw()
-    return
-  }
-  if (!pointerState.active) return
+  if (pointerState.id !== event.pointerId) return
   view.offsetX += event.clientX - pointerState.x
   view.offsetY += event.clientY - pointerState.y
   pointerState.x = event.clientX
@@ -529,34 +460,11 @@ function onPointerMove(event: PointerEvent) {
   draw()
 }
 
-function updateHeading(event: PointerEvent) {
-  if (!gesture) return
-  const dx = event.clientX - gesture.startX
-  const dy = gesture.startY - event.clientY
-  if (props.rotation && Math.hypot(dx, dy) < 4) return
-  const angle = Math.atan2(dy, dx) + map.origin[2]
-  gesture.pose.yaw = Math.atan2(Math.sin(angle), Math.cos(angle))
-}
-
-function onPointerUp(event: PointerEvent) {
-  if (gesture?.id === event.pointerId) {
-    if (props.rotation || Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) >= 8) {
-      updateHeading(event)
-      emit('posePicked', { ...gesture.pose })
-    } else {
-      emit('pickError', '请从选取的位置沿预期朝向拖动后松开')
-    }
-  }
-  cancelPointer(event)
-}
-
 function cancelPointer(event?: PointerEvent) {
-  if (gesture && event && gesture.id !== event.pointerId) return
-  const id = gesture?.id ?? event?.pointerId
-  gesture = undefined
-  pointerState.active = false
-  if (id !== undefined && wrapRef.value?.hasPointerCapture(id)) wrapRef.value.releasePointerCapture(id)
-  draw()
+  const id = pointerState.id
+  if (id === undefined || (event && event.pointerId !== id)) return
+  pointerState.id = undefined
+  if (wrapRef.value?.hasPointerCapture(id)) wrapRef.value.releasePointerCapture(id)
 }
 
 function resizeCanvas() {
@@ -565,6 +473,7 @@ function resizeCanvas() {
 
 const mapSourceKey = computed(() => {
   const route = props.route
+  if (props.assetId) return `asset:${props.assetId}`
   if (!route) return ''
   if (route.mapId) return `asset:${route.mapId}`
   const snapshot = route.executorJson?.map_snapshot
@@ -593,8 +502,7 @@ watch([mapSourceKey, () => props.liveSnapshot], (_, previous) => {
     void loadMapFromRoute(props.route)
   }
 }, { immediate: true })
-watch([() => props.rotation, () => props.pickPose, () => props.liveSnapshot], () => cancelPointer())
-watch(() => props.posePreview, draw)
+watch(() => props.liveSnapshot, () => cancelPointer())
 watch(() => props.route?.executorJson, draw, { deep: true })
 watch(
   () => [props.liveScan, props.robotPosition, props.taskProgress, props.activeTargetId, props.alarmCheckpointIds, props.routeAbnormal, props.compact],
@@ -617,7 +525,6 @@ defineExpose({ recenter })
 </script>
 
 <style scoped>
-.ros-monitor-map.picking { cursor: crosshair; touch-action: none; }
 .ros-monitor-map {
   position: relative;
   width: 100%;
@@ -631,7 +538,6 @@ defineExpose({ recenter })
 }
 
 .ros-monitor-map.dragging { cursor: grabbing; }
-.rotation-legend { color: #8543b3; }
 .ros-monitor-map.compact { min-height: 0; }
 
 canvas {
@@ -675,6 +581,10 @@ canvas {
   pointer-events: none;
 }
 
+.map-legend.collapsible { pointer-events: auto; cursor: default; padding: 8px 12px; }
+.map-legend.collapsed { width: auto; }
+.map-legend.collapsed span { display: none; }
+.map-legend button { border: 0; padding: 3px; background: transparent; color: #1f3551; font-weight: 600; cursor: pointer; text-align: left; }
 .map-legend strong { margin-bottom: 2px; color: #1f3551; font-size: 12px; }
 .map-legend span { display: flex; align-items: center; gap: 8px; }
 .map-legend .line { width: 22px; height: 0; border-top: 3px solid; }

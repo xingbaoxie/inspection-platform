@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start:local": "python3 scripts/local-platform.py",
+    "status:local": "python3 scripts/local-platform.py --status",
     "codegen": "npm run permissions:generate && npm run domain:generate && npm run miniprogram:env",
     "codegen:check": "npm run permissions:check && npm run domain:check && npm run miniprogram:env:check && npm run miniprogram:request:check && npm run web:policy:check && npm run api:artifacts:check && npm run api:contract:check",
     "permissions:generate": "node scripts/permissions/generate.mjs",

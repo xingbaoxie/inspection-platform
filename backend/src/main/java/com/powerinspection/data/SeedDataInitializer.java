@@ -1,6 +1,7 @@
 package com.powerinspection.data;
 
 import com.powerinspection.alarm.AlarmService;
+import com.powerinspection.auth.AuthDtos.ChangePasswordRequest;
 import com.powerinspection.auth.AuthService;
 import com.powerinspection.robot.RobotProperties;
 import com.powerinspection.user.UserEntity;
@@ -22,6 +23,8 @@ import org.springframework.stereotype.Component;
 @Component
 @Order(2)
 public class SeedDataInitializer implements ApplicationRunner {
+  private static final String DEMO_PASSWORD = "Aa123456";
+
   private final UserRepository userRepository;
   private final UserPreferenceRepository preferenceRepository;
   private final PasswordEncoder passwordEncoder;
@@ -70,6 +73,7 @@ public class SeedDataInitializer implements ApplicationRunner {
   }
 
   private void seedUsers() {
+    rbac.lock();
     seedUser(
         "user_admin", "admin", "Admin@123", "系统管理员", UserRole.ADMIN, "13800000001", "负责平台运维与权限管理");
     seedUser(
@@ -87,16 +91,24 @@ public class SeedDataInitializer implements ApplicationRunner {
   private void seedUser(
       String id,
       String username,
-      String password,
+      String previousDefault,
       String displayName,
       UserRole role,
       String phone,
       String bio) {
-    if (userRepository.existsById(id) || userRepository.existsByUsername(username)) return;
+    var existing = userRepository.findByIdForUpdate(id);
+    if (existing.isPresent()) {
+      UserEntity user = existing.get();
+      if (username.equals(user.getUsername()) && passwordEncoder.matches(previousDefault, user.getPasswordHash())) {
+        authService.changePassword(user, new ChangePasswordRequest(previousDefault, DEMO_PASSWORD, DEMO_PASSWORD));
+      }
+      return;
+    }
+    if (userRepository.existsByUsername(username)) return;
     UserEntity user = new UserEntity();
     user.setId(id);
     user.setCreatedAt("2026-01-01T00:00:00Z");
-    user.setPasswordHash(passwordEncoder.encode(password));
+    user.setPasswordHash(passwordEncoder.encode(DEMO_PASSWORD));
     user.setUsername(username);
     user.setDisplayName(displayName);
     user.setRole(role);

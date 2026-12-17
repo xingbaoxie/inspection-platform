@@ -32,8 +32,8 @@ class TokenVersionSecurityTests {
 
   @Test
   void disabledUserCannotAccessReadApisWithOldAccessToken() throws Exception {
-    String adminToken = login("admin", "Admin@123");
-    String viewerToken = login("viewer", "View@123");
+    String adminToken = login("admin", "Aa123456");
+    String viewerToken = login("viewer", "Aa123456");
     String viewerId = userRepository.findByUsername("viewer").orElseThrow().getId();
 
     mockMvc
@@ -73,7 +73,7 @@ class TokenVersionSecurityTests {
   void passwordChangeInvalidatesPreviousAccessToken() throws Exception {
     String username = "tv_pwd_" + System.currentTimeMillis();
     String phone = "1390000" + String.format("%04d", (int) (System.currentTimeMillis() % 10000));
-    String adminToken = login("admin", "Admin@123");
+    String adminToken = login("admin", "Aa123456");
     mockMvc.perform(post("/api/v1/users").header("Authorization", "Bearer " + adminToken)
         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(java.util.Map.of(
             "username", username, "password", "Tester123", "displayName", "Token Version", "phone", phone,
@@ -110,7 +110,7 @@ class TokenVersionSecurityTests {
 
   @Test
   void logoutIncrementsTokenVersionAndRejectsOldAccessToken() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     long before = userRepository.findByUsername("dispatcher").orElseThrow().getTokenVersion();
 
     mockMvc

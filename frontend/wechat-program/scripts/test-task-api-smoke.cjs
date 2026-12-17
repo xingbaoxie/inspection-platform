@@ -35,7 +35,7 @@ async function main() {
   console.log(`API base: ${BASE}`)
 
   const login = await json('POST', '/auth/login', {
-    body: { username: 'dispatcher', password: 'Disp@123', remember: true },
+    body: { username: 'dispatcher', password: process.env.PI_API_PASSWORD || 'Aa123456', remember: true },
   })
   if (!assert('login success', login.body.code === 0, login.body.message)) failed += 1
   const token = login.body.data?.token

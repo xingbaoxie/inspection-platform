@@ -45,12 +45,20 @@ ai-services/**/weights/
 
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
 backend/src/main/resources/application.yml
-frontend/wechat-program/miniprogram/project.private.config.json
+frontend/wechat-program/project.private.config.json
 frontend/wechat-program/miniprogram/config/api.local.js
 frontend/wechat-program/miniprogram/config/build-env.js
+
+# Local databases
+*.db
+*.db-wal
+*.db-shm
 
 # Logs
 *.log
@@ -58,9 +66,7 @@ logs/
 
 # Agent local instructions
 .claude/
-AGENTS.md
 CLAUDE.md
-**/AGENTS.md
 **/CLAUDE.md
 
 # Agent memory

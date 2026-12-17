@@ -76,7 +76,7 @@ class ManualDetectionControllerTests {
       "[{\"itemId\":\"person_custom\",\"type\":\"PERSON\",\"name\":\"人员检测\",\"enabled\":true,\"displayLabel\":\"人员\",\"prompt\":\"定位图像中所有清晰可见的人员\",\"threshold\":0.75,\"alarmMode\":\"OFF\",\"alarmSeverity\":\"HIGH\",\"alarmMessage\":\"  人员风险  \"}]".getBytes(StandardCharsets.UTF_8)
     );
 
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
     String created = mockMvc.perform(multipart("/api/v1/detections/manual")
         .file(image)
         .file(detections)
@@ -132,7 +132,7 @@ class ManualDetectionControllerTests {
     mockMvc.perform(multipart("/api/v1/detections/manual")
         .file(image)
         .file(detections)
-        .header("Authorization", bearer(login("admin", "Admin@123"))))
+        .header("Authorization", bearer(login("admin", "Aa123456"))))
       .andExpect(status().isBadRequest());
   }
 
@@ -147,7 +147,7 @@ class ManualDetectionControllerTests {
     mockMvc.perform(multipart("/api/v1/detections/manual")
         .file(image)
         .file(detections)
-        .header("Authorization", bearer(login("admin", "Admin@123"))))
+        .header("Authorization", bearer(login("admin", "Aa123456"))))
       .andExpect(status().isBadRequest())
       .andExpect(jsonPath("$.message").value("告警级别必须是 LOW、MEDIUM、HIGH 或 CRITICAL"));
   }

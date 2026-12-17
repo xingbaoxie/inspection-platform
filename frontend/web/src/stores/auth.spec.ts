@@ -60,7 +60,7 @@ describe('认证登出', () => {
     ))
     vi.stubGlobal('fetch', fetchMock)
     const store = useAuthStore()
-    await store.login('admin', 'Admin@123', true)
+    await store.login('admin', 'Aa123456', true)
 
     await store.logout()
     store.restoreSession()

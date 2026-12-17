@@ -30,7 +30,7 @@ function normalizeRoute(route: Route): Route {
 }
 
 
-export const useRouteStore = defineStore('route', () => {
+function routeState() {
   const routes = shallowRef<Route[]>([])
   const total = shallowRef(0)
   let latestLoadRequest = 0
@@ -56,10 +56,11 @@ export const useRouteStore = defineStore('route', () => {
     return route
   }
 
-  async function createRoute(name: string, description = '') {
+  async function createRoute(name: string, description = '', mapId?: string) {
     const route: Route = {
       id: uid('route'),
       name,
+      ...(mapId ? { mapId } : {}),
       description,
       path: [],
       routeDetections: defaultDetectionItems(ROUTE_DETECTIONS),
@@ -204,4 +205,8 @@ export const useRouteStore = defineStore('route', () => {
     ensureRoute,
     getRouteById,
   }
-})
+}
+
+// Planning filters must never replace the route lists used by task and monitoring pages.
+export const useRouteStore = defineStore('route', routeState)
+export const usePlanningRouteStore = defineStore('planningRoutes', routeState)

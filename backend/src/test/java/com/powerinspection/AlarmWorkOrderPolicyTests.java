@@ -49,7 +49,7 @@ class AlarmWorkOrderPolicyTests {
 
   @Test
   void criticalAlarmAutoConversionIsIdempotentAndDoesNotAcknowledgeAlarm() throws Exception {
-    saveDefaultPolicy(login("admin", "Admin@123"));
+    saveDefaultPolicy(login("admin", "Aa123456"));
 
     Map<String, Object> alarm = alarmService.create(alarm("alarm_policy_auto", "CRITICAL"));
 
@@ -89,7 +89,7 @@ class AlarmWorkOrderPolicyTests {
 
   @Test
   void lowAlarmWaitsForManualConversionAndKeepsLowPriority() throws Exception {
-    saveDefaultPolicy(login("admin", "Admin@123"));
+    saveDefaultPolicy(login("admin", "Aa123456"));
 
     Map<String, Object> alarm = alarmService.create(alarm("alarm_policy_manual", "LOW"));
 
@@ -110,8 +110,8 @@ class AlarmWorkOrderPolicyTests {
 
   @Test
   void onlyAdminCanUpdateAlarmWorkOrderPolicy() throws Exception {
-    String viewerToken = login("viewer", "View@123");
-    String adminToken = login("admin", "Admin@123");
+    String viewerToken = login("viewer", "Aa123456");
+    String adminToken = login("admin", "Aa123456");
 
     mockMvc.perform(put("/api/v1/alarms/work-order-policy")
         .header("Authorization", bearer(viewerToken))

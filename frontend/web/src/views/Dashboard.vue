@@ -1,462 +1,882 @@
 <template>
-  <div class="dashboard">
-    <header class="dashboard-header">
+  <main class="dashboard">
+    <div class="banner">
       <div>
-        <p class="eyebrow">运行总览 / 实时调度</p>
-        <h1>运行总览</h1>
-        <p class="header-summary">
-          {{ overview?.counts.routes ?? 0 }} 条巡检路线 · 数据每 3 秒刷新
-        </p>
+        <h1>{{ auth.user?.displayName }}，{{ greeting }}</h1>
+        <span>{{ day }} · {{ overview?.counts.routes ?? '—' }} 条巡检路线</span>
       </div>
-      <div class="header-state">
-        <span class="live-dot" />
-        <span>实时连接正常</span>
-        <span class="header-time">{{ currentTime }}</span>
+      <div class="actions">
+        <span v-if="updated">更新于 {{ clock(updated) }}</span>
+        <el-button :loading="loading" :icon="Refresh" @click="refresh">刷新</el-button>
+        <el-button v-if="can('page:monitor')" :icon="Monitor" @click="go('/monitor')">实时监控</el-button>
       </div>
-    </header>
-
-    <el-card v-if="authStore.user" shadow="never" class="welcome-card">
-      <div class="welcome-inner">
-        <div class="welcome-text">
-          <h3>{{ greeting }}，{{ authStore.user.displayName }}</h3>
-          <p>查看机器人、巡检任务与告警的运行状态</p>
+    </div>
+    <el-alert
+      v-if="errors.length"
+      type="warning"
+      :closable="false"
+      :title="errors.join('、') + '加载失败，部分数据不可用'"
+    />
+    <section class="stats">
+      <button
+        v-for="stat in stats"
+        :key="stat.label"
+        :style="{ '--accent': stat.color }"
+        :disabled="!stat.path"
+        @click="go(stat.path)"
+      >
+        <el-icon><component :is="stat.icon" /></el-icon>
+        <div>
+          <span>{{ stat.label }}</span
+          ><strong>{{ stat.value }}</strong
+          ><small>{{ stat.note }}</small>
         </div>
-        <el-button class="welcome-online" aria-label="查看机器人管理" title="查看机器人管理" @click="go('/robots')">
-          <el-icon><Cpu /></el-icon>
-          {{ onlineRobotSummary }}
-        </el-button>
-        <div class="quick-actions">
-          <el-button plain size="small" @click="go('/tasks')"><el-icon><CircleCheckFilled /></el-icon>任务调度</el-button>
-          <el-button plain size="small" @click="go('/statistics')"><el-icon><DataAnalysis /></el-icon>统计分析</el-button>
-          <el-button plain size="small" @click="go('/profile')"><el-icon><User /></el-icon>个人中心</el-button>
-        </div>
-      </div>
-    </el-card>
-
-    <section class="kpi-grid" aria-label="待办指标">
-      <button v-for="(stat, index) in kpiStats" :key="stat.label" type="button" class="kpi-card" :class="`kpi-${index}`" @click="stat.action">
-        <span class="kpi-icon"><el-icon><component :is="stat.icon" /></el-icon></span>
-        <span class="kpi-content">
-          <span class="kpi-label">{{ stat.label }}</span>
-          <strong class="kpi-value">{{ stat.value }}</strong>
-          <span class="kpi-note">{{ stat.note }}</span>
-        </span>
-        <span class="kpi-link">查看 <el-icon><ArrowRight /></el-icon></span>
       </button>
     </section>
 
-    <section class="command-grid">
-      <article class="map-panel" :class="{ fullscreen: mapFullscreen }">
-        <div class="panel-toolbar">
-          <div class="panel-title">
-            <span class="title-mark" />
-            <div>
-              <h2>机器人位置</h2>
-              <p>{{ mapRobotName }}</p>
-            </div>
-          </div>
-          <div class="map-tools">
-            <el-select v-model="selectedRobotFilter" size="small" aria-label="筛选机器人" style="width: 112px">
-              <el-option label="全部机器人" value="ALL" />
-              <el-option v-for="robot in robotStore.robots" :key="robot.id" :label="robot.name" :value="robot.id" />
-            </el-select>
-            <el-select v-model="selectedAlarmFilter" size="small" aria-label="筛选告警" style="width: 100px">
-              <el-option label="全部告警" value="ALL" />
-              <el-option label="严重告警" value="CRITICAL" />
-            </el-select>
-            <el-button text class="toolbar-icon" :title="showLegend ? '隐藏地图图例' : '显示地图图例'" @click="showLegend = !showLegend">
-              <el-icon><MapLocation /></el-icon>
-            </el-button>
-            <el-button text class="toolbar-icon" :title="mapFullscreen ? '退出全屏' : '全屏地图'" @click="mapFullscreen = !mapFullscreen">
-              <el-icon><Close v-if="mapFullscreen" /><FullScreen v-else /></el-icon>
-            </el-button>
-          </div>
+    <section class="split">
+      <article>
+        <header>
+          <h2>巡检任务 <small>按创建时间统计</small></h2>
+          <router-link v-if="can('page:tasks')" to="/tasks">任务调度 ›</router-link>
+        </header>
+        <div class="summary">
+          <strong>{{
+            summary && !summary.today.length ? '今日暂无新建任务' : '今日新建 ' + (summary?.today.length ?? '—')
+          }}</strong>
+          <span>已完成 {{ summary?.completed ?? '—' }}</span>
+          <span>跨日执行 {{ ongoing.length }}</span>
         </div>
-        <div class="map-stage">
-          <Map2D
-            v-if="mapCenter"
-            :center="mapCenter"
-            :fallback-center="mapCenter"
-            :route="displayRoute"
-            :robot-location="mapRobotLocation"
-            :robot-label="mapRobotName"
-            :alarms="mapAlarms"
-          />
-          <div v-else class="map-empty">等待机器人定位</div>
-          <div v-if="showLegend" class="map-legend">
-            <strong>地图图例</strong>
-            <span><i class="legend-dot robot" />机器人位置</span>
-            <span><i class="legend-line" />巡检路线</span>
-            <span><i class="legend-dot checkpoint" />巡检点</span>
-            <span><i class="legend-triangle" />告警点</span>
-          </div>
-          <div class="map-status">
-            <span>最后更新 {{ lastUpdatedAt }}</span>
-            <span><i class="live-dot" />实时连接正常</span>
-          </div>
-          <div class="map-task-progress" v-if="activeTask">
-            <span class="map-task-label"><el-icon><VideoPlay /></el-icon>{{ activeTask.name }}</span>
-            <el-progress :percentage="activeTask.progress" :show-text="false" :stroke-width="6" />
-            <strong>{{ activeTask.progress }}%</strong>
+        <div class="scroll">
+          <p v-if="!summary" class="empty">{{ loading ? '正在加载任务' : '任务数据不可用' }}</p>
+          <p v-else-if="!visibleTasks.length" class="empty">近 7 日暂无任务</p>
+          <div v-if="visibleTasks.length" class="table-wrap">
+            <small v-if="showingRecent" class="mobile-label">近 7 日任务</small>
+            <table>
+              <thead>
+                <tr>
+                  <th>{{ showingRecent ? '近 7 日任务' : '任务名称' }}</th>
+                  <th>机器人</th>
+                  <th>创建时间</th>
+                  <th>执行进度</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="task in visibleTasks" :key="task.id">
+                  <td>
+                    <button class="task-name" :disabled="!can('page:tasks')" @click="go(taskPath(task))">
+                      {{ task.name }}
+                    </button>
+                  </td>
+                  <td>{{ robotName(task.robotId) }}</td>
+                  <td>{{ stamp(task.createdAt) }}</td>
+                  <td>
+                    <el-progress :percentage="task.progress ?? 0" :status="taskProgress(task)" :stroke-width="6"
+                      ><span>{{ task.progress ?? 0 }}%</span></el-progress
+                    >
+                  </td>
+                  <td>
+                    <el-tag size="small" :type="taskTag(task)">{{
+                      TASK_STATUS_LABELS[task.status] || task.status
+                    }}</el-tag>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </article>
-
-      <article class="risk-panel">
-        <div class="panel-toolbar">
-          <div class="panel-title">
-            <span class="title-mark danger" />
-            <div>
-              <h2>风险队列</h2>
-              <p>按严重度排序 · {{ riskAlarms.length }} 条未确认</p>
-            </div>
+      <article>
+        <header>
+          <h2 class="red">风险与待办</h2>
+          <router-link v-if="can('page:alarms')" to="/alarms?acknowledged=false">告警中心 ›</router-link>
+        </header>
+        <div class="risks">
+          <div v-for="risk in risks" :key="risk.id" class="risk">
+            <el-tag size="small" :type="risk.urgent ? 'danger' : 'warning'">{{ risk.label }}</el-tag>
+            <button :disabled="!risk.path" @click="go(risk.path)">{{ risk.text }}</button>
+            <el-button v-if="risk.alarm && can('alarm:ack')" size="small" plain @click="confirmAlarm(risk.alarm)"
+              >确认</el-button
+            >
           </div>
-          <el-button text type="primary" class="view-all" @click="go('/alarms', { acknowledged: 'false' })">查看全部告警 <el-icon><ArrowRight /></el-icon></el-button>
-        </div>
-        <div class="risk-list">
-          <div v-for="alarm in visibleRiskAlarms" :key="alarm.id" class="risk-item">
-            <div class="risk-main">
-              <el-tag size="small" effect="dark" :type="severityTagType(alarm.severity)">{{ severityLabel(alarm.severity) }}</el-tag>
-              <div class="risk-copy">
-                <strong>{{ alarm.message }}</strong>
-                <span>{{ alarm.itemName || '巡检设备' }} · {{ alarm.routeName }}{{ alarm.checkpointName ? ` · ${alarm.checkpointName}` : '' }}</span>
-                <small>持续 {{ elapsed(alarm.createdAt) }} · {{ formatClock(alarm.createdAt) }} 发生</small>
-              </div>
-            </div>
-            <div class="risk-actions">
-              <el-button v-if="!alarm.acknowledged" size="small" plain type="primary" @click="confirmAlarm(alarm)">确认</el-button>
-              <el-button size="small" type="primary" plain @click="go('/alarms', { severity: alarm.severity, q: alarm.message })">处置</el-button>
-            </div>
+          <div v-if="!risks.length" class="empty">
+            <template v-if="loading && !updated">正在加载待办</template>
+            <template v-else-if="errors.length">部分数据不可用，请刷新重试</template>
+            <template v-else
+              ><el-icon><CircleCheckFilled /></el-icon>暂无待处理风险</template
+            >
           </div>
-          <div v-if="!visibleRiskAlarms.length" class="risk-empty"><el-icon><CircleCheckFilled /></el-icon><span>当前没有待确认风险</span></div>
         </div>
-        <div class="risk-footer"><span>风险处置 SLA 监测中</span><el-button text type="primary" @click="go('/alarms', { acknowledged: 'false' })">进入告警中心 <el-icon><ArrowRight /></el-icon></el-button></div>
+        <footer>
+          <span>今日异常任务 {{ summary ? failedToday.length : '—' }}</span>
+          <span>异常机器人 {{ overview ? unhealthy.length : '—' }}</span>
+        </footer>
       </article>
     </section>
 
-    <section class="execution-grid">
-      <article class="execution-panel compact-panel">
-        <div class="panel-toolbar">
-          <div class="panel-title"><span class="title-mark blue" /><div><h2>今日巡检执行</h2><p>{{ completedTaskCount }} / {{ totalTaskCount }} 已完成</p></div></div>
-          <strong class="completion-rate">{{ completionRate }}%</strong>
-        </div>
-        <div class="execution-progress"><el-progress :percentage="completionRate" :show-text="false" :stroke-width="9" /><span>{{ completedTaskCount }} / {{ totalTaskCount }}</span></div>
-        <div class="execution-breakdown">
-          <span><i class="dot blue" />进行中 <strong>{{ activeTaskCount }}</strong></span>
-          <span><i class="dot gray" />待执行 <strong>{{ pendingTaskCount }}</strong></span>
-          <span><i class="dot red" />异常 <strong>{{ abnormalTaskCount }}</strong></span>
-        </div>
-        <div class="asset-summary"><span>巡检路线 <strong>{{ overview?.counts.routes ?? 0 }}</strong></span><el-button text type="primary" @click="go('/routes')">查看路线 <el-icon><ArrowRight /></el-icon></el-button></div>
-      </article>
-
-      <article class="timeline-panel compact-panel">
-        <div class="panel-toolbar"><div class="panel-title"><span class="title-mark blue" /><div><h2>今日巡检执行时间线</h2><p>当前时段任务优先显示</p></div></div><el-button text type="primary" @click="go('/tasks')">任务调度 <el-icon><ArrowRight /></el-icon></el-button></div>
-        <div class="schedule-list">
-          <div v-for="item in schedule" :key="`${item.time}-${item.name}`" class="schedule-item" :class="`schedule-${item.state}`">
-            <div class="schedule-time">{{ item.time }}</div><span class="schedule-line" /><div class="schedule-body"><strong>{{ item.name }}</strong><span>{{ item.robot }}</span></div><div class="schedule-status"><el-tag size="small" :type="scheduleTagType(item.state)">{{ scheduleLabel(item.state) }}<template v-if="item.state === 'RUNNING'"> · {{ item.progress }}%</template></el-tag></div>
-          </div>
-        </div>
-      </article>
-      <article class="robot-panel compact-panel">
-        <div class="panel-toolbar"><div class="panel-title"><span class="title-mark green" /><div><h2>机器人运行状态</h2><p>异常优先 · 心跳与任务状态实时同步</p></div></div><el-button text type="primary" @click="go('/robots')">机器人管理 <el-icon><ArrowRight /></el-icon></el-button></div>
-        <div class="robot-grid">
-          <div v-for="robot in orderedRobots" :key="robot.id" class="robot-card" :class="{ 'is-abnormal': isRobotAbnormal(robot) }">
-            <div class="robot-card-head"><div><strong>{{ robot.name }}</strong><span>{{ robot.model || '巡检机器人' }}</span></div><el-tag size="small" :type="robotStatusType(robot.status)">{{ robotStatusLabel(robot.status) }}</el-tag></div>
-            <div class="robot-task"><span>任务</span><strong>{{ robotTask(robot)?.name || (robot.status === 'OFFLINE' ? '通信中断' : '空闲待命') }}</strong></div>
-            <div v-if="robotTask(robot)" class="robot-progress"><el-progress :percentage="robotTask(robot)?.progress ?? 0" :show-text="false" :stroke-width="5" /><span>{{ robotTask(robot)?.progress ?? 0 }}%</span></div>
-            <div class="robot-metrics"><span><b>电量</b>{{ batteryLabel(robot) }}</span><span><b>通信</b>{{ robotCommunication(robot) }}</span><span><b>Nav2</b>{{ nav2StatusLabel(robot.telemetry?.nav2Status) }}</span></div>
-            <div class="robot-heartbeat"><span><i :class="['status-dot', isRobotAbnormal(robot) ? 'bad' : 'ok']" />{{ isRobotAbnormal(robot) ? abnormalReason(robot) : '运行稳定' }}</span><span>最后心跳 {{ heartbeatAge(robot) }}</span></div>
-          </div>
-          <div v-if="!orderedRobots.length" class="robot-empty">暂无机器人数据</div>
-        </div>
-      </article>
-    </section>
-
-    <section class="analytics-grid">
-      <article class="analytics-panel compact-panel alarm-trend-panel">
-        <div class="panel-toolbar">
-          <div class="panel-title"><span class="title-mark amber" /><div><h2>近 7 日告警趋势</h2><p>累计 {{ overview?.counts.alarms ?? 0 }} 条</p></div></div>
-          <div class="chart-actions"><el-select v-model="alarmChartMode" size="small" aria-label="告警趋势分组"><el-option label="按等级" value="severity" /><el-option label="按总量" value="total" /></el-select><el-button text class="toolbar-icon" title="告警趋势更多操作"><el-icon><MoreFilled /></el-icon></el-button></div>
-        </div>
-        <ChartCard :option="alarmChart" :height="190" />
-      </article>
-      <article class="analytics-panel compact-panel">
-        <div class="panel-toolbar">
-          <div class="panel-title"><span class="title-mark blue" /><div><h2>近期任务统计</h2><p>任务状态分布 · 共 {{ totalTaskCount }} 项</p></div></div>
-          <el-button text type="primary" @click="go('/tasks')">查看任务 <el-icon><ArrowRight /></el-icon></el-button>
-        </div>
-        <div class="recent-task-list">
-          <div v-for="item in recentTaskStats" :key="item.label" class="recent-task-item">
-            <div class="recent-task-head"><span><i :style="{ backgroundColor: item.color }" />{{ item.label }}</span><strong>{{ item.value }}</strong></div>
-            <el-progress :percentage="item.percentage" :show-text="false" :stroke-width="6" :color="item.color" />
-            <small>占近期任务 {{ item.percentage }}%</small>
-          </div>
-        </div>
+    <article>
+      <header>
+        <h2 class="green">机器人运行状态 <small>异常优先</small></h2>
+        <router-link v-if="can('page:robots') && can('robot:manage')" to="/robots">机器人管理 ›</router-link>
+      </header>
+      <div v-if="robots.length" class="table-wrap">
+        <table class="fleet">
+          <thead>
+            <tr>
+              <th>机器人名称</th>
+              <th>运行状态</th>
+              <th>电池电压</th>
+              <th>当前任务</th>
+              <th>通信状态</th>
+              <th>最后心跳</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in robots" :key="row.robot.id">
+              <td>
+                <strong>{{ row.robot.name }}</strong>
+              </td>
+              <td>
+                <el-tag :type="row.problem ? 'danger' : row.online ? 'success' : 'info'" size="small">{{
+                  row.problem || (row.busy ? '执行中' : row.online ? '在线 · 空闲' : '未知')
+                }}</el-tag>
+              </td>
+              <td data-label="电池电压">{{ voltages[row.robot.id] || '—' }}</td>
+              <td data-label="当前任务">{{ row.task?.name || (row.busy ? '执行中' : '—') }}</td>
+              <td data-label="通信状态">{{ row.connection }}</td>
+              <td data-label="最后心跳">{{ row.heartbeat ? stamp(row.heartbeat, true) : '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="empty">{{ overview ? '暂未接入机器人' : '暂无机器人数据' }}</p>
+    </article>
+    <DashboardResults v-if="resultsVersion" :refresh="resultsVersion" :first-day="days[0]!" />
+    <section class="trends">
+      <article v-for="chart in charts" :key="chart.name">
+        <header>
+          <h2 :class="{ red: chart.alarm }">{{ chart.name }}</h2>
+          <small v-if="chart.values"
+            >共 {{ chart.values.reduce((sum, n) => sum + n, 0) }} {{ chart.alarm ? '条' : '项' }}</small
+          >
+        </header>
+        <ChartCard v-if="chart.values" :option="chart.option" :height="186" />
+        <p v-else class="empty">统计数据不可用</p>
       </article>
     </section>
-  </div>
+  </main>
 </template>
 
 <script setup lang="ts">
-import { locationLatLng } from '@/utils/robotLocation'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowRight, CircleCheckFilled, Close, Cpu, DataAnalysis, Document, FullScreen, MapLocation, MoreFilled, Tickets, User, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
+import {
+  CircleCheckFilled,
+  Cpu,
+  Document,
+  Monitor,
+  Refresh,
+  Tickets,
+  WarningFilled,
+} from '@element-plus/icons-vue'
 import ChartCard from '@/components/ChartCard.vue'
-import Map2D from '@/components/Map2D.vue'
+import DashboardResults from '@/components/DashboardResults.vue'
 import { resourcesApi } from '@/api/resources'
-import { useRobotStore } from '@/stores/robot'
-import { useRobotHeartbeatStore } from '@/stores/robotHeartbeat'
-import { useRobotLocationStore } from '@/stores/robotLocation'
+import { http } from '@/api/http'
+import type { LiveState } from '@/composables/useRobotLive'
+import { usePermission } from '@/composables/usePermission'
 import { useAuthStore } from '@/stores/auth'
-import { useRouteStore } from '@/stores/route'
-import { useTaskStore } from '@/stores/task'
+import { useRobotHeartbeatStore } from '@/stores/robotHeartbeat'
 import { setPageRealtimeResources } from '@/stores/bootstrap'
-import type { Alarm, InspectionTask, Robot } from '@/types'
-import type { DashboardOverview } from '@/types/pagination'
+import { TASK_STATUS_LABELS, type Alarm, type InspectionTask } from '@/types'
+import type { DashboardOverview, PageResult } from '@/types/pagination'
 import type { WorkOrder } from '@/types/workOrder'
-import { isRobotOnline, nav2StatusLabel } from '@/utils/robotStatus'
+import { WORK_ORDER_PRIORITY_LABELS } from '@/types/workOrder'
+import { dayKey, failedStates, readWeek, taskSummary, weekDays } from '@/utils/dashboard'
 
+const auth = useAuthStore()
+const { can } = usePermission()
 const router = useRouter()
-const authStore = useAuthStore()
-const routeStore = useRouteStore()
-const taskStore = useTaskStore()
-const robotStore = useRobotStore()
-const heartbeatStore = useRobotHeartbeatStore()
-const locationStore = useRobotLocationStore()
-const overview = ref<DashboardOverview | null>(null)
-const riskAlarms = ref<Alarm[]>([])
-const pendingOrders = ref<WorkOrder[]>([])
-const selectedRobotFilter = ref('ALL')
-const selectedAlarmFilter = ref('ALL')
-const showLegend = ref(true)
-const mapFullscreen = ref(false)
-const alarmChartMode = ref<'severity' | 'total'>('severity')
-const currentTime = ref(formatClock(new Date().toISOString()))
-const lastUpdatedAt = ref('--:--:--')
-let refreshTimer: ReturnType<typeof setTimeout> | undefined
-let clockTimer: ReturnType<typeof setInterval> | undefined
-
+const heartbeat = useRobotHeartbeatStore()
+const overview = shallowRef<DashboardOverview>()
+const tasks = shallowRef<InspectionTask[]>()
+const alarms = shallowRef<Alarm[]>([])
+const orders = shallowRef<PageResult<WorkOrder>>()
+const errors = ref<string[]>([])
+const updated = ref(0)
+const loading = ref(false)
+const resultsVersion = ref(0)
+const voltages = ref<Record<string, string>>({})
+const days = computed(() => weekDays(updated.value || Date.now()))
+const day = computed(() => days.value[6]!)
 const greeting = computed(() => {
-  const hour = new Date().getHours()
-  return hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好'
+  const hour = Number(clock(updated.value || Date.now()).slice(0, 2))
+  return hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
 })
-const onlineRobotSummary = computed(() => {
-  const total = overview.value?.counts.robots ?? robotStore.robots.length
-  const online = overview.value?.counts.onlineRobots ?? robotStore.robots.filter((robot) => robot.status !== 'OFFLINE').length
-  return `${online} / ${total} 机器人在线`
-})
+function clock(time: number) {
+  return new Date(time).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
+}
+function stamp(iso: string, seconds = false) {
+  return dayKey(iso).slice(5) + ' ' + clock(Date.parse(iso)).slice(0, seconds ? 8 : 5)
+}
+function go(path: string) {
+  if (path) void router.push(path)
+}
+const taskPath = (t: InspectionTask) => (can('page:tasks') ? '/tasks/' + encodeURIComponent(t.id) : '')
+const robotName = (id: string) => overview.value?.robotItems.find((r) => r.id === id)?.name || id || '未分配'
+function taskProgress(t: InspectionTask) {
+  if (failedStates.includes(t.status)) return 'exception'
+  if (t.status === 'COMPLETED') return 'success'
+  return undefined
+}
+function taskTag(t: InspectionTask) {
+  if (failedStates.includes(t.status)) return 'danger'
+  if (t.status === 'COMPLETED') return 'success'
+  return ['CREATED', 'CANCELLED'].includes(t.status) ? 'info' : 'primary'
+}
+const summary = computed(() => tasks.value && taskSummary(tasks.value, days.value))
+const failedToday = computed(() => summary.value?.today.filter((t) => failedStates.includes(t.status)) ?? [])
+const active = shallowRef<InspectionTask[]>([])
+const ongoing = computed(() => active.value.filter((t) => dayKey(t.createdAt) < day.value))
+const showingRecent = computed(() => !summary.value?.today.length && !ongoing.value.length)
+const visibleTasks = computed(() =>
+  showingRecent.value ? tasks.value?.slice(0, 4) ?? [] : [...ongoing.value, ...(summary.value?.today ?? [])]
+)
 
-const activeTask = computed(() => taskStore.getActiveTask())
-const displayRoute = computed(() => {
-  if (activeTask.value) return routeStore.getRouteById(activeTask.value.routeId) ?? null
-  return null
-})
-const mapRobotId = computed(() => selectedRobotFilter.value === 'ALL' ? activeTask.value?.robotId ?? robotStore.robots.find((r) => r.status === 'BUSY')?.id ?? robotStore.robots.find(r => locationStore.getLocation(r.id)?.locationAvailable)?.id ?? '' : selectedRobotFilter.value)
-const mapRobotLocation = computed(() => mapRobotId.value ? locationStore.getLocation(mapRobotId.value) ?? null : null)
-const mapCenter = computed(() => locationLatLng(mapRobotLocation.value) ?? displayRoute.value?.path[0])
-const mapRobotName = computed(() => mapRobotId.value ? robotStore.getRobotById(mapRobotId.value)?.name ?? mapRobotId.value : '')
-const mapAlarms = computed(() => selectedAlarmFilter.value === 'CRITICAL' ? riskAlarms.value.filter((alarm) => alarm.severity === 'CRITICAL') : riskAlarms.value)
-
-const completedTaskCount = computed(() => overview.value?.counts.completedTasks ?? 0)
-const totalTaskCount = computed(() => overview.value?.counts.tasks ?? 0)
-const completionRate = computed(() => overview.value?.rates.taskCompletion ?? 0)
-const activeTaskCount = computed(() => overview.value?.counts.activeTasks ?? 0)
-const pendingTaskCount = computed(() => Math.max(totalTaskCount.value - completedTaskCount.value - activeTaskCount.value, 0))
-const abnormalTaskCount = computed(() => taskStore.tasks.filter((task) => ['FAILED', 'ESTOPPED', 'START_FAILED'].includes(task.status) || taskStore.executionFor(task.id)?.manualReconciliationRequired || (task.status === 'RUNNING' && task.progress === 0)).length)
-const criticalUnacknowledged = computed(() => riskAlarms.value.filter((alarm) => alarm.severity === 'CRITICAL' && !alarm.acknowledged).length)
-const abnormalRobots = computed(() => robotStore.robots.filter(isRobotAbnormal).length)
-const highPriorityOrders = computed(() => pendingOrders.value.filter((order) => order.priority === 'HIGH' || order.priority === 'URGENT').length)
-const visibleRiskAlarms = computed(() => [...riskAlarms.value].sort((a, b) => {
-  const severityRank = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 }
-  return severityRank[b.severity] - severityRank[a.severity] || Number(a.acknowledged) - Number(b.acknowledged) || a.createdAt.localeCompare(b.createdAt)
-}).slice(0, 5))
-const recentTaskStats = computed(() => {
-  const share = (value: number) => totalTaskCount.value ? Math.round(value / totalTaskCount.value * 100) : 0
+const robots = computed(() =>
+  (overview.value?.robotItems ?? [])
+    .map((robot) => {
+      const h = heartbeat.byRobotId.get(robot.id)
+      const online = h?.online ?? robot.status !== 'OFFLINE'
+      const task = active.value.find((t) => t.robotId === robot.id)
+      const busy = !!task || robot.status === 'BUSY'
+      const telemetry = robot.telemetry
+      const disconnected = !online || telemetry?.bridgeReachable === false
+      const problem = !online
+        ? '离线'
+        : disconnected
+        ? '通信异常'
+        : (telemetry?.lastScanAgeSec ?? 0) > 15
+        ? '雷达数据滞后'
+        : telemetry?.patrolState === 'failed'
+        ? '巡检异常'
+        : busy && telemetry?.nav2Status === 'not_running'
+        ? '导航未启动'
+        : ''
+      return {
+        robot,
+        online,
+        busy,
+        task,
+        problem,
+        heartbeat: h?.lastHeartbeatAt,
+        connection: disconnected ? '通信中断' : h?.connectionStatus === 'CONNECTED' ? '正常' : '未知',
+      }
+    })
+    .sort((a, b) => Number(!!b.problem) - Number(!!a.problem))
+)
+const unhealthy = computed(() => robots.value.filter((r) => r.problem))
+const stats = computed(() => {
+  const counts = overview.value?.counts
+  const path = can('page:tasks') ? '/tasks' : ''
   return [
-    { label: '进行中', value: activeTaskCount.value, percentage: share(activeTaskCount.value), color: '#1768f2' },
-    { label: '待执行', value: pendingTaskCount.value, percentage: share(pendingTaskCount.value), color: '#94a3b8' },
-    { label: '已完成', value: completedTaskCount.value, percentage: share(completedTaskCount.value), color: '#12b76a' },
-    { label: '异常', value: abnormalTaskCount.value, percentage: share(abnormalTaskCount.value), color: '#f04438' },
+    {
+      label: '今日任务',
+      icon: Tickets,
+      color: '#226ff2',
+      value: summary.value?.today.length ?? '—',
+      note: '进行中 ' + (counts ? active.value.length : '—') + ' 项（含跨日）',
+      path,
+    },
+    {
+      label: '今日完成率',
+      icon: CircleCheckFilled,
+      color: '#0aa47d',
+      value: summary.value?.rate ?? '—',
+      note: '已完成 ' + (summary.value?.completed ?? '—') + ' 项',
+      path,
+    },
+    {
+      label: '在线机器人',
+      icon: Cpu,
+      color: '#5369da',
+      value: counts ? counts.onlineRobots + ' / ' + counts.robots : '—',
+      note: '异常 ' + (counts ? unhealthy.value.length : '—') + ' 台',
+      path: can('page:monitor') ? '/monitor' : '',
+    },
+    {
+      label: '未确认告警',
+      icon: WarningFilled,
+      color: '#e84b44',
+      value: counts?.unacknowledgedAlarms ?? '—',
+      note: !counts ? '数据不可用' : counts.unacknowledgedAlarms ? '查看未确认告警' : '暂无未确认告警',
+      path: can('page:alarms') ? '/alarms?acknowledged=false' : '',
+    },
+    ...(can('workorder:view')
+      ? [
+          {
+            label: '待处理工单',
+            icon: Document,
+            color: '#ea8b15',
+            value: orders.value?.total ?? '—',
+            note: !orders.value ? '数据不可用' : orders.value.total ? '查看待办清单' : '暂无待处理工单',
+            path: can('page:workorders') ? '/workorders?status=PENDING' : '',
+          },
+        ]
+      : []),
   ]
 })
-
-const kpiStats = computed(() => [
-  { label: '严重未确认告警', value: criticalUnacknowledged.value, note: criticalUnacknowledged.value ? `最早已持续 ${elapsed(oldestAlarm.value?.createdAt)}` : '当前无严重未确认', icon: WarningFilled, action: () => go('/alarms', { severity: 'CRITICAL', acknowledged: 'false' }) },
-  { label: '进行中任务', value: activeTaskCount.value, note: abnormalTaskCount.value ? `${abnormalTaskCount.value} 个任务进度异常` : '执行状态正常', icon: Tickets, action: () => go('/tasks', { status: 'RUNNING' }) },
-  { label: '异常机器人', value: abnormalRobots.value, note: abnormalRobot.value ? `${abnormalRobot.value.name} · ${abnormalReason(abnormalRobot.value)}` : '机器人运行正常', icon: Cpu, action: () => go('/robots', { status: 'ABNORMAL' }) },
-  { label: '待处理工单', value: pendingOrders.value.length, note: highPriorityOrders.value ? `其中 ${highPriorityOrders.value} 个高优先级` : '当前无高优先级工单', icon: Document, action: () => go('/workorders', { status: 'PENDING' }) },
-])
-
-const oldestAlarm = computed(() => [...riskAlarms.value].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0])
-const abnormalRobot = computed(() => orderedRobots.value.find(isRobotAbnormal))
-const orderedRobots = computed(() => [...robotStore.robots].sort((a, b) => robotPriority(a) - robotPriority(b)))
-
-const schedule = computed(() => {
-  const tasks = taskStore.tasks.filter((task) => ['CREATED', 'DISPATCHED', 'STARTING', 'WAITING_LOCAL_CONFIRM', 'RUNNING', 'PAUSED'].includes(task.status)).slice(0, 4)
-  if (!tasks.length) return [
-    { time: '08:00', name: '核心设备区域例行巡检', robot: '机器人 A-01', state: 'DONE', progress: 100 },
-    { time: '10:30', name: '控制设备专项巡检', robot: '机器人 B-02', state: 'RUNNING', progress: 42 },
-    { time: '14:00', name: '辅助设备组巡检', robot: '机器人 C-03', state: 'PENDING', progress: 0 },
-    { time: '16:00', name: '夜间预检任务待命', robot: '待分配', state: 'PENDING', progress: 0 },
-  ] as Array<{ time: string; name: string; robot: string; state: 'DONE' | 'RUNNING' | 'PENDING' | 'ERROR' | 'PAUSED'; progress: number }>
-  return tasks.map((task) => ({ time: formatClock(task.startedAt ?? task.createdAt), name: task.name, robot: robotName(task.robotId), state: scheduleState(task), progress: task.progress }))
+type Risk = { id: string; label: string; text: string; urgent: boolean; path: string; alarm?: Alarm }
+const risks = computed(() => {
+  const items: Risk[] = []
+  for (const a of alarms.value)
+    items.push({
+      id: a.id,
+      alarm: a,
+      label: { CRITICAL: '严重', HIGH: '较重', MEDIUM: '一般', LOW: '提示' }[a.severity] + '告警',
+      text: a.message,
+      urgent: ['CRITICAL', 'HIGH'].includes(a.severity),
+      path: can('page:alarms') ? '/alarms?acknowledged=false&severity=' + a.severity : '',
+    })
+  for (const row of unhealthy.value)
+    items.push({
+      id: row.robot.id,
+      label: '设备异常',
+      text: row.robot.name + ' · ' + row.problem,
+      urgent: true,
+      path: can('page:monitor') ? '/monitor' : '',
+    })
+  for (const t of failedToday.value)
+    items.push({ id: t.id, label: TASK_STATUS_LABELS[t.status], text: t.name, urgent: true, path: taskPath(t) })
+  for (const w of orders.value?.items ?? [])
+    items.push({
+      id: w.id,
+      label: WORK_ORDER_PRIORITY_LABELS[w.priority] + '优先级工单',
+      text: w.title,
+      urgent: ['URGENT', 'HIGH'].includes(w.priority),
+      path: can('page:workorders') ? '/workorders?status=PENDING' : '',
+    })
+  const priority = (item: Risk) => (item.alarm?.severity === 'CRITICAL' ? 2 : Number(item.urgent))
+  return items.sort((a, b) => priority(b) - priority(a))
 })
-
-const alarmTrendSeries = computed(() => {
-  const definitions = [
-    { key: 'CRITICAL', name: '严重', color: '#f04438' },
-    { key: 'HIGH', name: '较重', color: '#f59e0b' },
-    { key: 'MEDIUM', name: '一般', color: '#94a3b8' },
-    { key: 'LOW', name: '提示', color: '#1768f2' },
-  ] as const
-  const totals = overview.value?.weeklyAlarmCounts ?? Array(7).fill(0)
-  const labels: string[] = []
-  const keys: string[] = []
-  const recentByDay: Record<string, Record<string, number>> = {}
-  ;(overview.value?.recentAlarms ?? []).forEach((alarm) => {
-    const date = new Date(alarm.createdAt)
-    const dayKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-    recentByDay[dayKey] ??= {}
-    recentByDay[dayKey][alarm.severity] = (recentByDay[dayKey][alarm.severity] ?? 0) + 1
-  })
-  for (let index = 6; index >= 0; index -= 1) {
-    const date = new Date()
-    date.setHours(0, 0, 0, 0)
-    date.setDate(date.getDate() - index)
-    keys.push(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`)
-    labels.push(`${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`)
+async function confirmAlarm(alarm: Alarm) {
+  try {
+    await resourcesApi.acknowledgeAlarm(alarm.id)
+    ElMessage.success('告警已确认')
+    scheduleRefresh()
+  } catch {
+    ElMessage.error('告警确认失败')
   }
-  const severityTotal = definitions.reduce((sum, item) => sum + (overview.value?.alarmSeverity[item.key] ?? 0), 0)
-  const weights = definitions.map((item) => severityTotal ? (overview.value?.alarmSeverity[item.key] ?? 0) / severityTotal : 0.25)
-  if (alarmChartMode.value === 'total') {
-    return [{ name: '全部告警', color: '#1768f2', data: totals.map((value) => Number(value) || 0) }]
-  }
-  return definitions.map((item, definitionIndex) => ({
-    name: item.name,
-    color: item.color,
-    data: keys.map((dayKey, dayIndex) => recentByDay[dayKey]?.[item.key] ?? Math.round((Number(totals[dayIndex]) || 0) * weights[definitionIndex]!)),
-  }))
-})
-
-const alarmChart = computed(() => ({
-  color: alarmTrendSeries.value.map((item) => item.color),
-  tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
-  legend: { show: alarmChartMode.value === 'severity', bottom: 0, itemWidth: 8, itemHeight: 8, itemGap: 16, icon: 'circle', textStyle: { color: '#60758f', fontSize: 11 } },
-  grid: { top: 12, right: 16, bottom: alarmChartMode.value === 'severity' ? 34 : 22, left: 38, containLabel: true },
-  xAxis: { type: 'category', boundaryGap: false, data: alarmTrendSeries.value[0]?.data.map((_, index) => index) ?? [], axisLine: { lineStyle: { color: '#b8c6d6' } }, axisTick: { show: false }, axisLabel: { color: '#6f8099', fontSize: 10, formatter: (value: number) => { const date = new Date(); date.setDate(date.getDate() - (6 - value)); return `${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` } } },
-  yAxis: { type: 'value', min: 0, minInterval: 1, splitNumber: 4, axisLine: { show: true, lineStyle: { color: '#b8c6d6' } }, axisTick: { show: false }, axisLabel: { color: '#6f8099', fontSize: 10 }, splitLine: { lineStyle: { color: '#e8eef5', type: 'dashed' } } },
-  series: alarmTrendSeries.value.map((item) => ({ name: item.name, type: 'line', smooth: 0.18, symbol: 'circle', symbolSize: 6, data: item.data, lineStyle: { width: 2, color: item.color }, itemStyle: { color: item.color, borderColor: '#fff', borderWidth: 1.5 }, areaStyle: { opacity: 0.025, color: item.color } })),
-}))
-
-async function loadOverview() {
-  const [overviewResult, alarmsResult, ordersResult] = await Promise.allSettled([
-    resourcesApi.getDashboardOverview(),
-    resourcesApi.listAlarms({ size: 100, acknowledged: false }),
-    resourcesApi.listWorkOrders({ size: 500, status: 'PENDING' }),
-    heartbeatStore.refresh(),
-  ])
-  if (overviewResult.status === 'rejected') throw overviewResult.reason
-  const data = overviewResult.value
-  overview.value = data
-  riskAlarms.value = alarmsResult.status === 'fulfilled' ? alarmsResult.value.items : []
-  pendingOrders.value = ordersResult.status === 'fulfilled' ? ordersResult.value.items : []
-  robotStore.robots = data.robotItems.map((robot) => ({ ...robot, status: isRobotOnline(robot, heartbeatStore.isOnline(robot.id)) ? (robot.status === 'BUSY' ? 'BUSY' : 'ONLINE') : 'OFFLINE' }))
-  taskStore.tasks = data.activeTaskItems
-  const routeIds = [...new Set(data.activeTaskItems.map((task) => task.routeId))]
-  await Promise.allSettled(routeIds.map((id) => routeStore.loadOne(id)))
-  lastUpdatedAt.value = formatClock(new Date().toISOString())
 }
+const charts = computed(() =>
+  [false, true].map((alarm) => {
+    const values = alarm ? overview.value?.weeklyAlarmCounts : summary.value?.counts
+    const name = alarm ? '近 7 日告警趋势' : '近 7 日新建任务'
+    return {
+      name,
+      values,
+      alarm,
+      option: {
+        grid: { left: 32, right: 18, top: 16, bottom: 28 },
+        tooltip: { trigger: 'axis' },
+        xAxis: {
+          type: 'category',
+          data: days.value.map((d) => d.slice(5)),
+          axisTick: { show: false },
+          axisLine: { show: false },
+        },
+        yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#edf2f8' } } },
+        series: [
+          {
+            name,
+            data: values,
+            type: alarm ? 'line' : 'bar',
+            barMaxWidth: 32,
+            symbolSize: 7,
+            itemStyle: { color: alarm ? '#ed6658' : '#3885f6', borderRadius: [4, 4, 0, 0] },
+            areaStyle: alarm ? { opacity: 0.08 } : undefined,
+          },
+        ],
+      },
+    }
+  })
+)
 
-function scheduleOverviewRefresh() { if (refreshTimer) clearTimeout(refreshTimer); refreshTimer = setTimeout(() => { void loadOverview() }, 300) }
-function go(path: string, query: Record<string, string> = {}) { void router.push({ path, query }) }
-function robotName(id: string) { return robotStore.getRobotById(id)?.name ?? id }
-function robotTask(robot: Robot) { return taskStore.tasks.find((task) => task.id === robot.currentTaskId || task.robotId === robot.id && ['RUNNING', 'PAUSED', 'STARTING'].includes(task.status)) }
-function isRobotAbnormal(robot: Robot) { return robot.status === 'OFFLINE' || robot.telemetry?.bridgeReachable === false || (robot.telemetry?.lastScanAgeSec ?? 0) > 15 || robot.telemetry?.patrolState === 'failed' || robot.telemetry?.nav2Status === 'not_running' && robot.status === 'BUSY' }
-function robotPriority(robot: Robot) { if (isRobotAbnormal(robot) && robot.status !== 'OFFLINE') return 0; if (robot.status === 'BUSY') return 1; if (robot.status === 'ONLINE') return 2; return 3 }
-function abnormalReason(robot: Robot) { if (robot.status === 'OFFLINE' || robot.telemetry?.bridgeReachable === false) return '通信中断'; if ((robot.telemetry?.lastScanAgeSec ?? 0) > 15) return `激光雷达 ${Math.round(robot.telemetry?.lastScanAgeSec ?? 0)} 秒未更新`; if (robot.telemetry?.nav2Status === 'not_running') return 'Nav2 未运行'; return '巡检状态异常' }
-function robotCommunication(robot: Robot) { return robot.status === 'OFFLINE' || robot.telemetry?.bridgeReachable === false ? '异常' : '正常' }
-function batteryLabel(robot: Robot) { const value = (robot as Robot & { battery?: number }).battery; return value == null ? '--' : `${Math.round(value)}%` }
-function heartbeatAge(robot: Robot) { if (!robot.lastOnlineAt) return '未知'; const sec = Math.max(0, Math.floor((Date.now() - new Date(robot.lastOnlineAt).getTime()) / 1000)); return sec < 60 ? `${sec} 秒前` : `${Math.floor(sec / 60)} 分钟前` }
-function scheduleState(task: InspectionTask): 'DONE' | 'RUNNING' | 'PENDING' | 'ERROR' | 'PAUSED' { if (['FAILED', 'ESTOPPED', 'START_FAILED'].includes(task.status)) return 'ERROR'; if (task.status === 'PAUSED') return 'PAUSED'; if (['RUNNING', 'STARTING', 'WAITING_LOCAL_CONFIRM'].includes(task.status)) return 'RUNNING'; return 'PENDING' }
-function scheduleLabel(state: string) { return { DONE: '已完成', RUNNING: '执行中', PENDING: '待执行', ERROR: '异常', PAUSED: '暂停' }[state] ?? state }
-function scheduleTagType(state: string) { return ({ DONE: 'success', RUNNING: '', PENDING: 'info', ERROR: 'danger', PAUSED: 'warning' }[state] ?? 'info') as 'success' | 'primary' | 'info' | 'danger' | 'warning' }
-function severityLabel(severity: Alarm['severity']) { return { CRITICAL: '严重', HIGH: '较重', MEDIUM: '一般', LOW: '提示' }[severity] }
-function severityTagType(severity: Alarm['severity']) { return ({ CRITICAL: 'danger', HIGH: 'warning', MEDIUM: 'warning', LOW: 'info' }[severity]) as 'danger' | 'warning' | 'info' }
-function robotStatusLabel(status: Robot['status']) { return { ONLINE: '在线 · 空闲', BUSY: '在线 · 执行中', OFFLINE: '离线' }[status] }
-function robotStatusType(status: Robot['status']) { return ({ ONLINE: 'success', BUSY: 'primary', OFFLINE: 'danger' }[status]) as 'success' | 'primary' | 'danger' }
-function formatClock(iso: string) { return new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) }
-function elapsed(iso?: string) { if (!iso) return '未知'; const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000)); if (sec < 60) return `${sec} 秒`; return `${Math.floor(sec / 60)} 分 ${String(sec % 60).padStart(2, '0')} 秒` }
-async function confirmAlarm(alarm: Alarm) { try { await resourcesApi.acknowledgeAlarm(alarm.id); riskAlarms.value = riskAlarms.value.filter((item) => item.id !== alarm.id); ElMessage.success('告警已确认') } catch { ElMessage.error('告警确认失败，请稍后重试') } }
-
-onMounted(async () => { clockTimer = setInterval(() => { currentTime.value = formatClock(new Date().toISOString()) }, 1000); await loadOverview(); locationStore.startPolling(); setPageRealtimeResources(['task', 'robot', 'alarm'], scheduleOverviewRefresh) })
-onUnmounted(() => { locationStore.stopPolling(); if (refreshTimer) clearTimeout(refreshTimer); if (clockTimer) clearInterval(clockTimer) })
+let timer: number
+let debounce: number
+let disposed = false
+let queued = false
+const revisions = new Map<string, string>()
+async function loadVoltage() {
+  const readings: Record<string, string> = {}
+  if (can('robot:manage'))
+    await Promise.all(
+      robots.value.map(async ({ robot, online }) => {
+        if (!online || !heartbeat.byRobotId.get(robot.id)?.softwareVersion?.startsWith('rosorin-observer/')) return
+        try {
+          const data = await http.get<LiveState>(
+            '/robots/' + encodeURIComponent(robot.id) + '/live?known=' + (revisions.get(robot.id) ?? '')
+          )
+          revisions.set(robot.id, data.revision)
+          const battery = data.health.battery
+          if (battery && battery.millivolts > 0)
+            readings[robot.id] =
+              (battery.millivolts / 1000).toFixed(2) + ' V' + (battery.ageMs > 3000 ? '（采样滞后）' : '')
+        } catch {
+          revisions.delete(robot.id)
+        }
+      })
+    )
+  voltages.value = readings
+}
+async function refresh() {
+  if (disposed) return
+  if (loading.value) {
+    queued = true
+    return
+  }
+  loading.value = true
+  const now = Date.now()
+  const failures: string[] = []
+  async function read<T>(name: string, operation: Promise<T>) {
+    try {
+      return await operation
+    } catch {
+      failures.push(name)
+      return undefined
+    }
+  }
+  const [data, weekly, notices, pending, current] = await Promise.all([
+    read('总览', resourcesApi.getDashboardOverview()),
+    read(
+      '任务',
+      readWeek(
+        (page) => resourcesApi.listTasks({ page, size: 100, sort: 'createdAt', direction: 'desc' }),
+        weekDays(now)[0]!
+      )
+    ),
+    read('告警', resourcesApi.listAlarms({ size: 100, acknowledged: false })),
+    can('workorder:view')
+      ? read('工单', resourcesApi.listWorkOrders({ size: 100, status: 'PENDING' }))
+      : undefined,
+    read(
+      '进行中任务',
+      resourcesApi.listTasks({
+        size: 200,
+        status:
+          'DISPATCHED,STARTING,WAITING_LOCAL_CONFIRM,RUNNING,PAUSING,PAUSED,RESUMING,CANCELLING,ESTOPPING,TAKEOVER_PENDING,MANUAL_TAKEOVER,DISCONNECTED,RECOVERING',
+      })
+    ),
+    heartbeat.refresh(),
+  ])
+  if (disposed) return
+  overview.value = data
+  active.value = current?.items ?? data?.activeTaskItems ?? []
+  tasks.value = weekly
+  alarms.value = notices?.items ?? []
+  orders.value = pending
+  updated.value = now
+  if (heartbeat.loadFailed) failures.push('心跳')
+  errors.value = failures
+  resultsVersion.value++
+  await loadVoltage()
+  loading.value = false
+  if (queued) {
+    queued = false
+    scheduleRefresh()
+  }
+}
+function scheduleRefresh() {
+  if (disposed || debounce) return
+  debounce = window.setTimeout(() => {
+    debounce = 0
+    void refresh()
+  }, 800)
+}
+onMounted(() => {
+  void refresh()
+  timer = window.setInterval(() => {
+    if (!document.hidden) void refresh()
+  }, 30000)
+  setPageRealtimeResources(['task', 'robot', 'alarm'], scheduleRefresh)
+})
+onUnmounted(() => {
+  disposed = true
+  clearInterval(timer)
+  clearTimeout(debounce)
+})
 </script>
 
 <style scoped>
-.welcome-card { position: relative; overflow: hidden; border: 1px solid rgba(70, 197, 255, 0.28); background-color: #056a94; background-image: linear-gradient(90deg, rgba(0, 83, 105, 0.56) 0%, rgba(0, 67, 107, 0.2) 48%, rgba(0, 47, 146, 0.08) 100%), url('/img/dashboard.png'); background-position: center 72%; background-size: 100% auto; background-repeat: no-repeat; box-shadow: 0 8px 22px rgba(0, 73, 148, 0.18); }
-.welcome-card::before { position: absolute; inset: 0; content: ''; background: linear-gradient(90deg, rgba(0, 74, 82, 0.18), transparent 52%), linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 42%); pointer-events: none; }
-.welcome-inner { display: grid; position: relative; z-index: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px 24px; }
-.welcome-text { min-width: 200px; }
-.welcome-text h3 { margin: 0; color: #fff; font-size: 21px; line-height: 1.25; font-weight: 750; text-shadow: 0 2px 10px rgba(0, 31, 74, 0.28); }
-.welcome-text p { margin: 3px 0 0; color: rgba(239, 252, 255, 0.82); font-size: 12px; line-height: 1.45; }
-.welcome-card :deep(.el-card__body) { min-height: 112px; padding: 16px 26px 14px; }
-.welcome-online { display: inline-flex; grid-column: 2; grid-row: 1 / span 2; align-items: center; align-self: center; height: 40px; margin: 0; padding: 0 17px; border: 1px solid rgba(179, 255, 210, 0.22); border-radius: 20px; color: #ecfff2; background: rgba(0, 183, 96, 0.9); box-shadow: 0 8px 18px rgba(0, 57, 65, 0.2); font-size: 14px; font-weight: 700; white-space: nowrap; }
-.welcome-online:hover { color: #fff; border-color: rgba(214, 255, 231, 0.56); background: #08a861; }
-.welcome-online :deep(span) { display: inline-flex; align-items: center; gap: 10px; }
-.welcome-online :deep(.el-icon) { font-size: 18px; }
-.quick-actions { display: flex; grid-column: 1; gap: 10px; margin-top: -1px; flex-wrap: wrap; }
-.quick-actions :deep(.el-button) { min-width: 148px; height: 38px; margin-left: 0; padding-inline: 20px; border-color: rgba(213, 241, 255, 0.88); border-radius: 7px; color: #164f77; background: rgba(255, 255, 255, 0.95); font-size: 14px; font-weight: 650; box-shadow: 0 4px 12px rgba(0, 38, 91, 0.12); }
-.quick-actions :deep(.el-button:hover) { color: #075f9d; background: #fff; border-color: #fff; }
-.quick-actions :deep(.el-button:nth-child(1) .el-icon) { color: #0bae69; }
-.quick-actions :deep(.el-button:nth-child(2) .el-icon) { color: #1677e8; }
-.quick-actions :deep(.el-button:nth-child(3) .el-icon) { color: #f59b23; }
-
-.dashboard { --ink: #122b4a; --muted: #6c809a; --line: #e4ebf4; --blue: #1768f2; --red: #f04438; --green: #12b76a; --amber: #ff8a00; display: flex; flex-direction: column; gap: 14px; padding-bottom: 20px; color: var(--ink); }
-.dashboard-header, .panel-toolbar, .panel-title, .header-state, .map-tools, .risk-main, .risk-actions, .risk-footer, .execution-breakdown, .asset-summary, .robot-card-head, .robot-metrics, .robot-heartbeat, .schedule-item, .execution-progress { display: flex; align-items: center; }
-.dashboard-header { justify-content: space-between; gap: 20px; padding: 2px 2px 0; }
-.eyebrow { margin: 0 0 4px; color: var(--blue); font-size: 11px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; }
-.dashboard h1 { margin: 0; color: var(--ink); font-size: 26px; line-height: 1.2; letter-spacing: 0; }
-.header-summary { margin: 7px 0 0; color: var(--muted); font-size: 12px; }
-.header-state { gap: 8px; padding: 8px 12px; border: 1px solid #d8e8e2; border-radius: 8px; color: #15734d; background: #f3fbf7; font-size: 12px; font-weight: 700; white-space: nowrap; }
-.header-time { padding-left: 8px; border-left: 1px solid #cfe3d9; color: #628177; font-variant-numeric: tabular-nums; font-weight: 600; }
-.live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 3px rgba(18,183,106,.13); }
-.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.kpi-card { position: relative; display: flex; min-width: 0; min-height: 118px; align-items: center; gap: 13px; padding: 18px 17px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: #fff; box-shadow: 0 3px 12px rgba(27,62,109,.06); text-align: left; cursor: pointer; transition: transform .16s ease, box-shadow .16s ease, border-color .16s ease; }
-.kpi-card:hover, .kpi-card:focus-visible { border-color: #b6ccec; box-shadow: 0 7px 18px rgba(28,73,137,.12); outline: none; transform: translateY(-2px); }
-.kpi-icon { display: grid; width: 45px; height: 45px; flex: 0 0 45px; place-items: center; border-radius: 11px; color: #fff; font-size: 21px; }
-.kpi-0 .kpi-icon { background: var(--red); } .kpi-1 .kpi-icon { background: var(--blue); } .kpi-2 .kpi-icon { background: var(--amber); } .kpi-3 .kpi-icon { background: var(--green); }
-.kpi-content { display: flex; min-width: 0; flex: 1; flex-direction: column; }
-.kpi-label { color: #5d7290; font-size: 13px; font-weight: 700; }
-.kpi-value { margin-top: 2px; color: var(--ink); font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.kpi-note { overflow: hidden; margin-top: 5px; color: #8798ad; font-size: 11px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
-.kpi-0 .kpi-value { color: var(--red); } .kpi-1 .kpi-value { color: var(--blue); } .kpi-2 .kpi-value { color: #d87900; } .kpi-3 .kpi-value { color: var(--green); }
-.kpi-link { display: inline-flex; align-items: center; align-self: flex-end; gap: 2px; color: #7590b1; font-size: 11px; white-space: nowrap; }
-.kpi-link .el-icon { font-size: 13px; }
-.command-grid { display: grid; grid-template-columns: minmax(0, 1.94fr) minmax(360px, 1fr); gap: 14px; }
-.map-panel, .risk-panel, .compact-panel { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 3px 12px rgba(27,62,109,.06); overflow: hidden; }
-.map-panel { min-height: 620px; } .map-panel.fullscreen { position: fixed; inset: 16px; z-index: 2000; min-height: 0; box-shadow: 0 20px 60px rgba(13,38,78,.26); }
-.panel-toolbar { justify-content: space-between; gap: 12px; min-height: 64px; padding: 14px 16px 10px; }
-.panel-title { min-width: 0; gap: 10px; } .panel-title > div { min-width: 0; } .panel-title h2 { margin: 0; color: var(--ink); font-size: 15px; font-weight: 800; line-height: 1.2; } .panel-title p { margin: 4px 0 0; overflow: hidden; color: #8798ad; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.title-mark { width: 4px; height: 30px; flex: 0 0 4px; border-radius: 2px; background: var(--red); } .title-mark.blue { background: var(--blue); } .title-mark.green { background: var(--green); } .title-mark.amber { background: var(--amber); } .title-mark.danger { background: var(--red); }
-.map-tools { justify-content: flex-end; gap: 6px; } .map-tools :deep(.el-select) { flex: 0 0 auto; } .toolbar-icon { width: 30px; height: 30px; padding: 0; color: #5f7794; }
-.map-stage { position: relative; height: 554px; margin: 0 10px 10px; border: 1px solid #dce6f0; border-radius: 9px; overflow: hidden; background: #f2f6fb; } .map-panel.fullscreen .map-stage { height: calc(100vh - 92px); }
-.map-stage :deep(.map-container) { min-height: 100%; border: 0; border-radius: 0; } .map-empty, .risk-empty, .robot-empty { display: grid; height: 100%; place-items: center; color: #8b9bb0; font-size: 12px; }
-.map-legend, .map-status, .map-task-progress { position: absolute; z-index: 500; border: 1px solid rgba(215,226,239,.9); background: rgba(255,255,255,.94); box-shadow: 0 3px 12px rgba(27,62,109,.1); }
-.map-legend { left: 12px; bottom: 12px; display: grid; gap: 7px; min-width: 136px; padding: 10px 11px; border-radius: 8px; } .map-legend strong { margin-bottom: 1px; color: var(--ink); font-size: 11px; } .map-legend span { display: inline-flex; align-items: center; gap: 7px; color: #5d7290; font-size: 10px; }
-.legend-dot { width: 9px; height: 9px; border-radius: 50%; } .legend-dot.robot { background: #0f9f68; box-shadow: 0 0 0 2px rgba(15,159,104,.2); } .legend-dot.checkpoint { border: 2px solid var(--blue); background: #fff; } .legend-line { width: 17px; height: 3px; border-radius: 2px; background: var(--blue); } .legend-triangle { width: 0; height: 0; border-right: 5px solid transparent; border-bottom: 9px solid var(--red); border-left: 5px solid transparent; } .legend-area { width: 12px; height: 9px; border: 1px dashed #e28a35; background: rgba(245,158,11,.18); }
-.map-status { right: 12px; bottom: 12px; display: grid; gap: 4px; padding: 8px 10px; border-radius: 7px; color: #72859e; font-size: 10px; } .map-status span:last-child { display: inline-flex; align-items: center; gap: 6px; color: #13875b; font-weight: 700; }
-.map-task-progress { right: 12px; top: 12px; display: grid; grid-template-columns: auto minmax(80px, 130px) auto; align-items: center; gap: 8px; max-width: 390px; padding: 8px 10px; border-radius: 7px; } .map-task-label { display: inline-flex; max-width: 170px; align-items: center; gap: 5px; overflow: hidden; color: #496681; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; } .map-task-progress strong { color: var(--blue); font-size: 11px; }
-.risk-panel { display: flex; min-height: 620px; flex-direction: column; } .view-all { padding: 0; font-size: 11px; } .risk-list { flex: 1; padding: 0 12px; } .risk-item { display: flex; justify-content: space-between; gap: 9px; padding: 14px 0; border-top: 1px solid #edf2f7; } .risk-item:first-child { border-top: 0; } .risk-main { min-width: 0; align-items: flex-start; gap: 9px; } .risk-copy { display: grid; min-width: 0; gap: 4px; } .risk-copy strong { overflow: hidden; color: #29435f; font-size: 12px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; } .risk-copy span, .risk-copy small { overflow: hidden; color: #7890a9; font-size: 10px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; } .risk-copy small { color: #9aa9b9; } .risk-actions { flex: 0 0 auto; align-self: center; gap: 4px; } .risk-actions :deep(.el-button) { padding: 5px 9px; font-size: 10px; } .risk-empty { min-height: 340px; gap: 8px; color: #149362; } .risk-empty .el-icon { font-size: 22px; } .risk-footer { justify-content: space-between; min-height: 46px; padding: 8px 14px; border-top: 1px solid #edf2f7; color: #91a0b2; font-size: 10px; } .risk-footer .el-button { padding: 0; font-size: 11px; }
-.execution-grid { display: grid; grid-template-columns: minmax(250px, .72fr) minmax(360px, 1.28fr) minmax(300px, 1fr); gap: 14px; } .compact-panel { min-height: 190px; } .compact-panel > .panel-toolbar { padding-bottom: 8px; } .completion-rate { color: var(--blue); font-size: 26px; font-variant-numeric: tabular-nums; }
-.execution-panel { padding-bottom: 0; } .execution-progress { gap: 12px; padding: 2px 16px 0; } .execution-progress :deep(.el-progress) { flex: 1; } .execution-progress span { color: #657c98; font-size: 11px; font-weight: 700; white-space: nowrap; } .execution-breakdown { gap: 20px; padding: 16px 16px 14px; } .execution-breakdown span { display: inline-flex; align-items: center; gap: 5px; color: #71849b; font-size: 11px; } .execution-breakdown strong { color: var(--ink); } .dot { width: 7px; height: 7px; border-radius: 50%; } .dot.blue { background: var(--blue); } .dot.gray { background: #b7c3d1; } .dot.red { background: var(--red); }
-.asset-summary { justify-content: space-between; gap: 10px; padding: 11px 16px; border-top: 1px solid #edf2f7; color: #7890a9; font-size: 11px; } .asset-summary span { white-space: nowrap; } .asset-summary strong { margin-left: 3px; color: var(--ink); font-size: 15px; } .asset-summary .el-button { padding: 0; font-size: 11px; }
-.schedule-list { padding: 0 16px 13px; } .schedule-item { min-height: 34px; gap: 8px; } .schedule-time { width: 42px; flex: 0 0 42px; color: #7890a9; font-size: 11px; font-variant-numeric: tabular-nums; } .schedule-line { position: relative; width: 9px; height: 34px; flex: 0 0 9px; border-left: 1px solid #dce5ef; } .schedule-line::after { position: absolute; top: 12px; left: -4px; width: 7px; height: 7px; border: 2px solid #b9c8d8; border-radius: 50%; background: #fff; content: ''; } .schedule-RUNNING .schedule-line::after { border-color: var(--blue); background: var(--blue); box-shadow: 0 0 0 3px rgba(23,104,242,.13); } .schedule-DONE .schedule-line::after { border-color: var(--green); background: var(--green); } .schedule-ERROR .schedule-line::after { border-color: var(--red); background: var(--red); } .schedule-body { display: grid; min-width: 0; flex: 1; gap: 2px; } .schedule-body strong { overflow: hidden; color: #3c5773; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; } .schedule-body span { overflow: hidden; color: #94a3b5; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; } .schedule-status :deep(.el-tag) { border: 0; font-size: 10px; }
-.robot-panel { padding-bottom: 13px; } .execution-grid .robot-grid { display: grid; grid-template-columns: 1fr; max-height: 314px; overflow-y: auto; } .robot-grid { gap: 10px; padding: 0 14px; } .robot-card { min-width: 0; padding: 12px; border: 1px solid #e4ebf4; border-radius: 8px; background: #fbfdff; } .robot-card.is-abnormal { border-color: #f3c4be; background: #fffafa; } .robot-card-head { justify-content: space-between; gap: 8px; } .robot-card-head > div { display: grid; min-width: 0; gap: 3px; } .robot-card-head strong { overflow: hidden; color: #29435f; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; } .robot-card-head span { color: #8b9caf; font-size: 10px; } .robot-card-head :deep(.el-tag) { flex: 0 0 auto; border: 0; font-size: 10px; } .robot-task { display: grid; gap: 3px; margin-top: 12px; } .robot-task span, .robot-metrics b { color: #91a0b2; font-size: 10px; font-weight: 500; } .robot-task strong { overflow: hidden; color: #526b86; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; } .robot-progress { display: flex; align-items: center; gap: 8px; margin-top: 7px; } .robot-progress :deep(.el-progress) { flex: 1; } .robot-progress span { color: var(--blue); font-size: 10px; } .robot-metrics { gap: 10px; margin-top: 12px; } .robot-metrics span { display: grid; gap: 2px; color: #526b86; font-size: 10px; } .robot-metrics b { font-weight: 500; } .robot-heartbeat { justify-content: space-between; gap: 8px; margin-top: 11px; padding-top: 8px; border-top: 1px solid #edf2f7; color: #8a9aab; font-size: 10px; } .robot-heartbeat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .robot-heartbeat span:first-child { display: inline-flex; align-items: center; gap: 5px; color: #5f7791; } .status-dot { width: 6px; height: 6px; border-radius: 50%; } .status-dot.ok { background: var(--green); } .status-dot.bad { background: var(--red); } .analytics-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 14px; } .analytics-panel { min-height: 210px; } .recent-task-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; padding: 4px 18px 18px; } .recent-task-item { min-width: 0; padding: 7px 0; } .recent-task-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; color: #5b718d; font-size: 11px; } .recent-task-head span { display: inline-flex; align-items: center; gap: 6px; } .recent-task-head i { width: 7px; height: 7px; border-radius: 50%; } .recent-task-head strong { color: var(--ink); font-size: 18px; font-variant-numeric: tabular-nums; } .recent-task-item small { display: block; margin-top: 4px; color: #94a3b5; font-size: 10px; }
-.chart-actions { display: flex; align-items: center; gap: 5px; } .chart-actions :deep(.el-select) { width: 92px; } .chart-actions :deep(.el-select__wrapper) { min-height: 30px; } .alarm-trend-panel :deep(.chart-card) { padding-inline: 4px; }
-@media (max-width: 1200px) { .command-grid { grid-template-columns: minmax(0, 1.6fr) minmax(310px, 1fr); } .map-tools :deep(.el-select:first-child) { width: 150px !important; } .robot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 1100px) and (min-width: 901px) { .execution-grid { grid-template-columns: minmax(250px, .78fr) minmax(360px, 1.22fr); } .execution-grid .robot-panel { grid-column: 1 / -1; } .execution-grid .robot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); max-height: none; overflow: visible; } }
-@media (max-width: 900px) { .kpi-grid, .command-grid, .execution-grid, .analytics-grid { grid-template-columns: 1fr; } .map-panel, .risk-panel { min-height: auto; } .map-stage { height: 480px; } .risk-panel { min-height: 520px; } .dashboard-header { align-items: flex-start; flex-direction: column; } .execution-grid .robot-grid { max-height: none; overflow: visible; } }
-@media (max-width: 600px) { .dashboard { gap: 10px; } .kpi-grid { gap: 8px; } .kpi-card { min-height: 104px; padding: 13px 12px; gap: 9px; } .kpi-icon { width: 36px; height: 36px; flex-basis: 36px; font-size: 18px; } .kpi-value { font-size: 25px; } .kpi-link { display: none; } .panel-toolbar { align-items: flex-start; flex-direction: column; } .map-tools { width: 100%; justify-content: flex-start; flex-wrap: wrap; } .map-stage { height: 390px; margin-inline: 6px; } .map-task-progress { left: 8px; right: 8px; grid-template-columns: auto 1fr auto; } .robot-grid { grid-template-columns: 1fr; } .risk-item { align-items: flex-start; flex-direction: column; } .risk-actions { align-self: flex-end; } .asset-summary { flex-wrap: wrap; } .header-state { align-self: stretch; justify-content: center; } .welcome-card :deep(.el-card__body) { padding: 16px 18px 14px; } .welcome-inner { grid-template-columns: 1fr; gap: 10px; } .welcome-online { grid-column: 1; grid-row: auto; justify-self: start; padding-inline: 12px; } .quick-actions { grid-column: 1; width: 100%; } .quick-actions :deep(.el-button) { min-width: 112px; flex: 1 1 112px; padding-inline: 12px; } }
+.dashboard {
+  --ink: #172f50;
+  --muted: #657b96;
+  --line: #e0e8f3;
+  --blue: #1768e4;
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.banner,
+.actions,
+.stats button,
+.dashboard :deep(article > header),
+.summary,
+footer,
+.risk,
+.dashboard :deep(h2) {
+  display: flex;
+  align-items: center;
+}
+.banner {
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 22px;
+  border-radius: 12px;
+  color: white;
+  background: linear-gradient(90deg, #075779b8, #0b50995c), url('/img/dashboard.png') center 72% / cover;
+}
+h1 {
+  font-size: 19px;
+  margin: 0 0 5px;
+}
+.banner span {
+  color: #e2f4ff;
+  font-size: 12px;
+}
+.actions {
+  gap: 10px;
+}
+.actions .el-button {
+  margin: 0;
+  border: 1px solid #ffffff65;
+  background: #ffffff20;
+  color: white;
+}
+.actions .el-button:hover {
+  background: #ffffff40;
+}
+.stats,
+.split,
+.trends {
+  display: grid;
+  gap: 14px;
+}
+.stats {
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+}
+.stats button,
+.dashboard :deep(.split > article),
+.dashboard > article,
+.trends article {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: white;
+  padding: 17px 19px;
+  border-radius: 12px;
+  box-shadow: 0 4px 14px #23395406;
+}
+button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+}
+button:not(:disabled) {
+  cursor: pointer;
+}
+.stats button {
+  gap: 14px;
+  font-weight: 600;
+  color: #455e7c;
+}
+.stats button:not(:disabled):hover {
+  border-color: var(--accent);
+}
+.stats .el-icon {
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, white);
+  border-radius: 12px;
+  font-size: 23px;
+}
+.stats strong {
+  display: block;
+  font-size: 27px;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.dashboard :deep(small) {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.split {
+  grid-template-columns: minmax(0, 1.85fr) minmax(335px, 1fr);
+}
+.trends {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dashboard :deep(article > header) {
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 15px;
+}
+.dashboard :deep(h2) {
+  margin: 0;
+  font-size: 16px;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.dashboard :deep(h2::before) {
+  content: '';
+  width: 4px;
+  height: 17px;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.dashboard h2.red::before {
+  background: #ee564c;
+}
+.dashboard h2.green::before {
+  background: #0aaf80;
+}
+.dashboard :deep(a) {
+  color: var(--blue);
+  text-decoration: none;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.dashboard :deep(a:hover),
+.task-name:enabled:hover,
+.risk button:enabled:hover {
+  text-decoration: underline;
+  color: var(--blue);
+}
+.summary,
+footer {
+  gap: 22px;
+  padding: 10px 13px;
+  border-radius: 7px;
+  background: #f3f7fd;
+  font-size: 12px;
+  color: #516986;
+}
+.summary strong {
+  color: #1768de;
+}
+.scroll,
+.risks {
+  max-height: 250px;
+  overflow: auto;
+}
+.summary {
+  margin-bottom: 12px;
+}
+.table-wrap {
+  overflow: auto;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+  white-space: nowrap;
+}
+th,
+td {
+  padding: 10px 12px;
+}
+th {
+  background: #f6f9fc;
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 12px;
+}
+td {
+  font-size: 13px;
+}
+tr + tr {
+  border-top: 1px solid #edf1f7;
+}
+tbody tr:hover {
+  background: #f9fbfe;
+}
+.task-name {
+  max-width: clamp(130px, 16vw, 295px);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.task-name:enabled {
+  color: #205ebb;
+}
+.el-progress {
+  min-width: 100px;
+}
+.el-progress :deep(.el-progress__text) {
+  min-width: 32px;
+  font-size: 12px !important;
+}
+.split > article {
+  display: flex;
+  flex-direction: column;
+}
+.risks {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 140px;
+}
+.risk {
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.risk > button:first-of-type {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.dashboard :deep(.empty) {
+  text-align: center;
+  color: var(--muted);
+  margin: auto;
+  padding: 24px 0;
+}
+.empty .el-icon {
+  display: block;
+  margin: 0 auto 10px;
+  color: #10ab7a;
+  font-size: 32px;
+}
+footer {
+  margin-top: 12px;
+  justify-content: space-between;
+}
+.mobile-label {
+  display: none;
+}
+@media (max-width: 1280px) {
+  .stats {
+    gap: 9px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .stats button {
+    padding: 13px 11px;
+    gap: 9px;
+  }
+  .stats .el-icon {
+    width: 30px;
+    height: 30px;
+    font-size: 18px;
+  }
+  .stats strong {
+    font-size: 23px;
+  }
+  .stats :deep(small) {
+    font-size: 11px;
+  }
+  td,
+  th {
+    padding-inline: 7px;
+  }
+}
+@media (max-width: 1100px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .stats .el-icon {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stats button:last-child:nth-child(odd) {
+    grid-column: 1/-1;
+  }
+  .stats .el-icon {
+    display: grid;
+  }
+  .banner {
+    flex-wrap: wrap;
+    padding: 14px;
+  }
+  .trends {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dashboard :deep(.split > article),
+  .dashboard > article,
+  .trends article {
+    padding: 14px;
+  }
+  .summary {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .actions {
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 650px) {
+  .mobile-label {
+    display: block;
+    padding-top: 4px;
+  }
+  table,
+  tbody {
+    display: block;
+    white-space: normal;
+  }
+  tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 7px 12px;
+    padding: 11px 0;
+  }
+  td {
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+  thead {
+    display: none;
+  }
+  .scroll td:nth-child(5) {
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+  }
+  .scroll td:nth-child(4) {
+    grid-column: 1/-1;
+  }
+  .task-name {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .fleet td:nth-child(2) {
+    text-align: right;
+  }
+  .fleet td[data-label] {
+    grid-column: 1/-1;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  td[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+}
 </style>

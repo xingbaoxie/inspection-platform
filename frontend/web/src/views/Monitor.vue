@@ -2,7 +2,6 @@
   <div class="monitor-page">
     <PageHeader
       title="实时监控"
-      description="基于 ROS 建图的机器人位姿追踪（对接实机 mobile bridge）"
       :breadcrumbs="[{ label: '监控中心' }, { label: '实时监控' }]"
     >
       <template #actions>
@@ -41,8 +40,7 @@
           </el-select>
         </div>
       </div>
-      <div class="strip-stat"><el-icon><MapLocation /></el-icon><div><small>地图版本</small><strong>{{ mapVersion }}</strong><span>更新于 {{ mapUpdatedAt }}</span></div></div>
-      <div class="strip-stat"><el-icon><DataAnalysis /></el-icon><div><small>场景版本</small><strong>{{ sceneMeta?.assetId ?? '按需加载' }}</strong><span>{{ sceneMeta ? `更新于 ${formatClock(sceneMeta.updatedAt)}` : '静态点云资产' }}</span></div></div>
+      <div class="strip-stat"><el-icon><MapLocation /></el-icon><div><small>地图版本</small><strong :title="mapVersion">{{ mapVersion }}</strong><span>更新于 {{ mapUpdatedAt }}</span></div></div>
       <div class="strip-stat"><el-icon><Connection /></el-icon><div><small>Bridge 连接</small><strong :class="bridgeTone">{{ bridgeConnectionLabel }}</strong></div></div>
       <div class="strip-stat"><el-icon><Timer /></el-icon><div><small>数据延迟</small><strong :class="latencyClass">{{ dataLatency }}</strong></div></div>
     </section>
@@ -51,28 +49,23 @@
       <section class="tracking-panel">
         <header class="tracking-header">
           <div class="tracking-title">
-            <strong>实时空间追踪 · {{ selectedRobot.name }}</strong>
-            <span>{{ selectedRobot.model }} · map 坐标系</span>
+            <strong>二维地图 · {{ selectedRobot.name }}</strong>
           </div>
-
-          <el-segmented v-model="viewMode" :options="viewOptions" class="view-switch" />
 
           <div class="canvas-actions">
             <el-button size="small" plain title="地图居中" @click="recenterMap"><el-icon><Aim /></el-icon><span>居中</span></el-button>
             <el-button size="small" :type="followRobot ? 'primary' : 'default'" plain title="跟随机器人" @click="followRobot = !followRobot"><el-icon><Location /></el-icon><span>跟随机器人</span></el-button>
-            <el-tooltip content="当前未接入 map 坐标历史轨迹" placement="bottom">
-              <span><el-button size="small" plain disabled><el-icon><Clock /></el-icon><span>轨迹回放</span></el-button></span>
-            </el-tooltip>
             <el-button size="small" plain title="全屏" @click="toggleFullscreen"><el-icon><FullScreen /></el-icon><span>全屏</span></el-button>
           </div>
         </header>
 
-        <div ref="canvasShellRef" class="tracking-canvas" :class="`mode-${viewMode}`">
+        <div ref="canvasShellRef" class="tracking-canvas">
           <RosSlamMonitorMap
-            v-if="viewMode === '2d'"
             ref="mapRef"
+            collapsible-legend
             :live-snapshot="liveMap"
-            :live-scan="liveState?.scan"
+            :asset-id="savedMap?.id"
+            :live-scan="liveMap ? liveState?.scan : undefined"
             :route="liveId ? null : displayRoute"
             :robot-position="robotPos"
             :task-progress="taskProgress"
@@ -80,66 +73,30 @@
             :alarm-checkpoint-ids="alarmCheckpointIds"
             :route-abnormal="selectedRobot.telemetry?.patrolState === 'failed'"
           />
-
-          <MonitorSceneView
-            v-else-if="viewMode === '3d'"
-            :active="true"
-            :robot-id="selectedRobot.id"
-            :robot-pose="selectedRobot.telemetry?.pose"
-            @state-change="sceneMeta = $event"
-          />
-
-          <template v-else>
-            <div class="split-pane">
-              <div class="pane-label"><strong>二维导航地图</strong><span>路线、位姿、巡检点</span></div>
-              <RosSlamMonitorMap
-                ref="mapRef"
-                :live-snapshot="liveMap"
-            :live-scan="liveState?.scan"
-            :route="liveId ? null : displayRoute"
-                :robot-position="robotPos"
-                :task-progress="taskProgress"
-                :active-target-id="selectedRobot.telemetry?.activeTargetId"
-                :alarm-checkpoint-ids="alarmCheckpointIds"
-                :route-abnormal="selectedRobot.telemetry?.patrolState === 'failed'"
-              />
-            </div>
-            <div class="split-pane">
-              <div class="pane-label dark"><strong>三维场景</strong><span>点云、设备、空间关系</span></div>
-              <MonitorSceneView
-                :active="true"
-                compact
-                :robot-id="selectedRobot.id"
-                :robot-pose="selectedRobot.telemetry?.pose"
-                @state-change="sceneMeta = $event"
-              />
-            </div>
-          </template>
         </div>
 
         <footer class="canvas-meta">
           <span>地图：<b>{{ mapVersion }}</b></span>
           <span>更新：<b>{{ mapUpdatedAt }}</b></span>
           <span>分辨率：<b>{{ mapResolution }}</b></span>
-          <span v-if="liveState?.pose">位置：<b>{{ liveState.pose.x.toFixed(2) }}，{{ liveState.pose.y.toFixed(2) }} m · {{ (liveState.pose.yaw * 180 / Math.PI).toFixed(1) }}°</b></span>
-          <span>任务路线：<b>{{ displayRoute?.name ?? '未关联' }}</b></span>
+          <span v-if="liveMap && liveState?.pose">位置：<b>{{ liveState.pose.x.toFixed(2) }}，{{ liveState.pose.y.toFixed(2) }} m · {{ (liveState.pose.yaw * 180 / Math.PI).toFixed(1) }}°</b></span>
+          <span v-if="savedMap && !robotTask">底图来源：<b>路线规划</b></span>
+          <span v-else>任务路线：<b>{{ displayRoute?.name ?? '未关联' }}</b></span>
           <span class="sync-state"><i :class="bridgeTone" />{{ liveId && liveUnavailable ? '实时接口中断' : bridgeOnline ? '实时同步' : bridgeInterrupted ? '数据中断' : '等待心跳状态' }}</span>
         </footer>
       </section>
 
       <aside class="right-rail">
         <section v-if="liveId" class="telemetry-panel">
-          <header class="panel-head"><strong>RGB 相机预览</strong></header>
-          <RobotRgbPreview :robot-id="liveId" />
+          <RobotRgbPreview :robot-id="liveId" expandable />
         </section>
         <section class="telemetry-panel">
           <header class="panel-head">
-            <div><strong>实时遥测</strong><span>运行链路与关键状态</span></div>
+            <strong>实时遥测</strong>
             <el-tag size="small" effect="light">{{ selectedRobot.model }}</el-tag>
           </header>
 
           <div class="telemetry-block">
-            <div class="block-title">连接状态</div>
             <div class="status-grid">
               <div v-for="item in connectionStates" :key="item.label" class="status-tile">
                 <i :class="item.tone" />
@@ -185,17 +142,14 @@ import {
   Aim,
   ArrowRight,
   Bell,
-  Clock,
   Connection,
   Cpu,
-  DataAnalysis,
   FullScreen,
   Location,
   MapLocation,
   Tickets,
   Timer,
 } from '@element-plus/icons-vue'
-import MonitorSceneView from '@/components/MonitorSceneView.vue'
 import { useAuthStore } from '@/stores/auth'
 import RobotRgbPreview from '@/components/RobotRgbPreview.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -206,6 +160,7 @@ import { useAlarmStore } from '@/stores/alarm'
 import { useRobotStore } from '@/stores/robot'
 import { useRouteStore } from '@/stores/route'
 import { useTaskStore } from '@/stores/task'
+import type { MapAsset } from '@/types/mapAsset'
 import type { RobotHeartbeatStatus } from '@/types/robotHeartbeat'
 import type { RouteExecutorDocument } from '@/types/routeExecutor'
 import {
@@ -214,8 +169,6 @@ import {
 } from '@/utils/robotStatus'
 import { connectionLabel } from '@/utils/robotHeartbeatStatus'
 
-type ViewMode = '2d' | '3d' | 'dual'
-type SceneState = { assetId: string; updatedAt: string; coordinateSystem: string; poseOverlayAvailable: boolean }
 
 const router = useRouter()
 const robotStore = useRobotStore()
@@ -225,19 +178,11 @@ const alarmStore = useAlarmStore()
 
 const auth = useAuthStore()
 const selectedRobotId = ref('')
-const viewMode = ref<ViewMode>('2d')
 const followRobot = ref(false)
 const mapRef = ref<{ recenter: () => void } | null>(null)
 const canvasShellRef = ref<HTMLElement | null>(null)
-const sceneMeta = ref<SceneState | null>(null)
 const heartbeatStatus = ref<RobotHeartbeatStatus>()
 const heartbeatLoading = ref(false)
-const viewOptions = [
-  { label: '二维运行图', value: '2d' },
-  { label: '三维场景', value: '3d' },
-  { label: '双视图', value: 'dual' },
-]
-
 const selectedRobot = computed(() => {
   return robotStore.robots.find(robot => robot.id === selectedRobotId.value) ?? robotStore.robots[0]
 })
@@ -267,7 +212,6 @@ const taskProgress = computed(() => {
 })
 
 const displayRoute = computed(() => {
-  if (liveId.value) return null
   const routeId = robotTask.value?.routeId
   if (routeId) return routeStore.getRouteById(routeId) ?? null
   return null
@@ -276,10 +220,44 @@ const displayRoute = computed(() => {
 const liveId = computed(() => heartbeatStatus.value?.robotId === selectedRobotId.value &&
   heartbeatStatus.value?.softwareVersion?.startsWith('rosorin-observer/') ? selectedRobotId.value : '')
 const { state: liveState, snapshot: liveMap, unavailable: liveUnavailable } = useRobotLive(liveId)
+const plannedMap = ref<MapAsset>()
+const savedMap = computed(() => liveId.value && !liveMap.value ? plannedMap.value : undefined)
+watch([liveId, () => robotTask.value?.routeId], async ([id, routeId], _, onCleanup) => {
+  plannedMap.value = undefined
+  if (!id) return
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  try {
+    if (routeId) {
+      const route = await routeStore.loadOne(routeId)
+      if (cancelled || !route.mapId) return
+      const asset = await resourcesApi.getMapAsset(route.mapId)
+      if (!cancelled && asset.filesReady !== false) plannedMap.value = asset
+      return
+    }
+    // 空闲时只使用本车路线唯一指向的地图，避免误用其他场地的底图。
+    const [maps, routes] = await Promise.all([
+      resourcesApi.listMapAssets({ status: 'AVAILABLE' }),
+      resourcesApi.listRouteSummaries({ page: 0, size: 100 }),
+    ])
+    const ids = new Set(routes.items.map(route => route.mapId))
+    for (let page = 1, more = routes.hasMore; more && !cancelled; page++) {
+      const next = await resourcesApi.listRouteSummaries({ page, size: 100 })
+      next.items.forEach(route => ids.add(route.mapId))
+      more = next.hasMore
+    }
+    if (cancelled) return
+    const matches = maps.filter(map => map.sourceRobotId === id && ids.has(map.id))
+    if (matches.length === 1 && matches[0].filesReady !== false) plannedMap.value = matches[0]
+  } catch {
+    // 备用底图不可用时仍继续接收实车地图。
+  }
+}, { immediate: true })
+
 const robotPos = computed(() => {
   if (!liveId.value) return selectedRobot.value?.position ?? null
   const pose = liveState.value?.pose
-  return pose ? { ...pose, lat: pose.y, lng: pose.x } : null
+  return liveMap.value && pose ? { ...pose, lat: pose.y, lng: pose.x } : null
 })
 const latestAlarm = computed(() => alarmStore.alarms[0] ?? null)
 const alarmCheckpointIds = computed(() => {
@@ -290,6 +268,7 @@ const alarmCheckpointIds = computed(() => {
 })
 
 const mapVersion = computed(() => {
+  if (savedMap.value) return savedMap.value.yamlName + "（已保存）"
   if (liveId.value) return liveState.value?.revision.slice(0, 10) || "等待实车地图"
   const route = displayRoute.value
   if (route?.mapId) return route.mapId
@@ -297,8 +276,9 @@ const mapVersion = computed(() => {
   return doc?.map?.yaml?.replace(/\.(yaml|yml)$/i, '') ?? '未关联'
 })
 
-const mapUpdatedAt = computed(() => formatClock(liveId.value ? (liveState.value?.stamp ? new Date(liveState.value.stamp * 1000).toISOString() : null) : displayRoute.value?.createdAt))
+const mapUpdatedAt = computed(() => formatClock(savedMap.value?.updatedAt ?? (liveId.value ? (liveState.value?.stamp ? new Date(liveState.value.stamp * 1000).toISOString() : null) : displayRoute.value?.createdAt)))
 const mapResolution = computed(() => {
+  if (savedMap.value) return `${savedMap.value.resolution.toFixed(3)} m/pixel`
   if (liveId.value) return liveMap.value ? `${liveMap.value.resolution.toFixed(3)} m/pixel` : "未上报"
   const doc = displayRoute.value?.executorJson as (RouteExecutorDocument & { map?: { resolution?: number }; map_snapshot?: { resolution?: number } }) | null | undefined
   const resolution = doc?.map?.resolution ?? doc?.map_snapshot?.resolution
@@ -361,7 +341,6 @@ watch(robotPos, () => {
 })
 
 watch(selectedRobotId, () => {
-  sceneMeta.value = null
   followRobot.value = false
   void loadHeartbeatStatus(selectedRobotId.value)
 })
@@ -459,11 +438,11 @@ function formatRelativeTime(value?: string | null) {
 
 .operation-strip {
   display: grid;
-  grid-template-columns: minmax(300px, 1.5fr) 1px repeat(5, minmax(115px, .72fr));
+  grid-template-columns: 1.4fr 1px 1fr 1.15fr .7fr .65fr;
   align-items: center;
-  min-height: 100px;
-  margin-bottom: 16px;
-  padding: 14px 18px;
+  min-height: 76px;
+  margin-bottom: 12px;
+  padding: 6px 18px;
   border: 1px solid var(--monitor-line);
   border-left: 3px solid #35a872;
   border-radius: 7px;
@@ -492,14 +471,21 @@ function formatRelativeTime(value?: string | null) {
 .strip-stat strong.warn { color: #b76a05; }
 .strip-stat strong.bad { color: #d92d20; }
 .strip-stat strong.muted { color: #8b9aab; }
-.robot-selector :deep(.el-select) { width: 125px; margin-top: 2px; }
+.robot-selector > div { flex: 1; }
+.robot-selector :deep(.el-select) { width: 100%; margin-top: 2px; }
 .robot-selector :deep(.el-select__wrapper) { min-height: 32px; padding: 3px 9px; font-size: 13px; box-shadow: none !important; }
 
 .monitor-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(310px, 3fr);
+  grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
   align-items: start;
   gap: 16px;
+}
+
+.tracking-panel {
+  display: grid;
+  align-self: stretch;
+  grid-template-rows: auto minmax(420px, 1fr) auto;
 }
 
 .tracking-panel,
@@ -513,40 +499,29 @@ function formatRelativeTime(value?: string | null) {
 
 .tracking-header {
   display: grid;
-  grid-template-columns: minmax(210px, 1fr) auto minmax(330px, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
-  min-height: 82px;
-  padding: 12px 16px;
+  min-height: 54px;
+  padding: 8px 16px;
   border-bottom: 1px solid var(--monitor-line);
 }
 
 .tracking-title strong,
 .panel-head strong { display: block; color: #172f4e; font-size: 14px; }
-.tracking-title span,
-.panel-head span { display: block; margin-top: 3px; color: #8495aa; font-size: 10px; }
-.view-switch { justify-self: center; }
-.view-switch :deep(.el-segmented__item) { min-width: 92px; font-size: 11px; font-weight: 700; }
 .canvas-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .canvas-actions :deep(.el-button) { margin: 0; border-radius: 5px; }
 
 .tracking-canvas {
   display: grid;
-  min-height: 650px;
+  /* 退出全屏后，画布原来的像素尺寸不能撑高网格。 */
+  contain: size;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   background: #f5f8fb;
 }
 
-.tracking-canvas.mode-dual { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #ccd8e5; }
 .tracking-canvas:fullscreen { min-height: 100vh; }
-.split-pane { position: relative; min-width: 0; overflow: hidden; background: #fff; }
-.split-pane > :deep(.ros-monitor-map),
-.split-pane > :deep(.monitor-scene) { min-height: 650px; }
-.pane-label { position: absolute; z-index: 5; top: 12px; left: 12px; display: flex; flex-direction: column; padding: 7px 10px; border: 1px solid #dfe8f1; border-radius: 5px; color: #193552; background: rgba(255,255,255,.92); box-shadow: 0 4px 12px rgba(31,50,73,.08); pointer-events: none; }
-.pane-label.dark { border-color: #28515a; color: #d2e5e8; background: rgba(7,23,29,.86); }
-.pane-label strong { font-size: 11px; }
-.pane-label span { margin-top: 2px; color: #7e91a8; font-size: 9px; }
-.pane-label.dark span { color: #70969d; }
-
 .canvas-meta {
   display: flex;
   align-items: center;
@@ -564,39 +539,45 @@ function formatRelativeTime(value?: string | null) {
 .sync-state i.ok { background: #2fa66f; }
 .sync-state i.bad { background: #f04438; }
 
-.right-rail { display: grid; gap: 16px; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 16px; border-bottom: 1px solid var(--monitor-line); }
+.right-rail { display: grid; min-width: 0; gap: 12px; container-type: inline-size; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 8px 16px; border-bottom: 1px solid var(--monitor-line); }
 .telemetry-panel .panel-head strong { font-size: 16px; }
-.telemetry-panel .panel-head span { margin-top: 4px; font-size: 12px; }
+
 .telemetry-panel :deep(.el-tag) { height: 28px; font-size: 12px; }
-.telemetry-block { padding: 16px 16px 0; }
+.telemetry-block { padding: 10px 16px; }
 .block-title { margin-bottom: 12px; color: #5a708c; font-size: 13px; font-weight: 800; }
 .status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.status-tile { display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 10px 12px; border: 1px solid #e5edf5; border-radius: 6px; background: #f8fafd; }
+.status-tile { display: flex; align-items: center; gap: 7px; min-height: 46px; padding: 6px 9px; border: 1px solid #e5edf5; border-radius: 6px; background: #f8fafd; }
 .status-tile > i { width: 8px; height: 8px; flex: 0 0 8px; border-radius: 50%; }
 .status-tile > i.ok { background: #2fa66f; }
 .status-tile > i.warn { background: #f79009; }
 .status-tile > i.bad { background: #f04438; }
 .status-tile > i.muted { background: #9aa8b8; }
+.status-tile > div { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; }
 .status-tile span { display: block; color: #7f91a7; font-size: 12px; }
-.status-tile strong { display: block; margin-top: 3px; color: #294865; font-size: 14px; }
+.status-tile strong { display: block; color: #294865; font-size: 14px; }
 
-.telemetry-columns { display: grid; grid-template-columns: minmax(0, 1fr); margin-top: 16px; border-top: 1px solid var(--monitor-line); }
+.telemetry-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--monitor-line); }
 .telemetry-columns .telemetry-block { min-width: 0; padding-bottom: 16px; }
-.telemetry-columns .telemetry-block + .telemetry-block { border-top: 1px solid var(--monitor-line); }
-.metric-list { display: grid; grid-template-columns: 1fr auto; gap: 10px 8px; margin: 0; font-size: 12px; line-height: 1.4; }
+.telemetry-columns .telemetry-block + .telemetry-block { border-left: 1px solid var(--monitor-line); }
+.metric-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); overflow-wrap: anywhere; gap: 6px 8px; margin: 0; font-size: 12px; line-height: 1.4; }
 .metric-list dt { color: #8394a9; }
 .metric-list dd { margin: 0; color: #34516e; font-size: 13px; font-weight: 700; text-align: right; }
 .metric-list dd.ok { color: #20845a; }
 .metric-list dd.bad { color: #d92d20; }
 .metric-list dd.muted { color: #9aa8b8; }
 
+@container (max-width: 415px) {
+  .telemetry-columns { grid-template-columns: 1fr; }
+  .telemetry-columns .telemetry-block + .telemetry-block { border-left: 0; border-top: 1px solid var(--monitor-line); }
+  .telemetry-block { padding-inline: 10px; }
+  .status-tile { padding-inline: 5px; gap: 4px; }
+  .status-tile strong { font-size: 12px; }
+}
+
 @media (max-width: 1450px) {
-  .operation-strip { grid-template-columns: minmax(270px, 1.3fr) 1px repeat(5, minmax(110px, .7fr)); }
+  .operation-strip { grid-template-columns: 1.15fr 1px 1fr 1.15fr .75fr .65fr; }
   .strip-stat { padding-inline: 7px; }
-  .tracking-header { grid-template-columns: 1fr auto; }
-  .canvas-actions { grid-column: 1 / -1; justify-content: flex-start; }
-  .tracking-canvas { min-height: 610px; }
 }
 
 @media (max-width: 1180px) {
@@ -604,6 +585,7 @@ function formatRelativeTime(value?: string | null) {
   .operation-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .mission-summary { grid-column: span 2; }
   .strip-divider { display: none; }
+  .strip-stat strong { white-space: normal; overflow-wrap: anywhere; }
   .monitor-workspace { grid-template-columns: 1fr; }
 }
 
@@ -614,21 +596,13 @@ function formatRelativeTime(value?: string | null) {
   .operation-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mission-summary { grid-column: 1 / -1; }
   .tracking-header { grid-template-columns: 1fr; }
-  .view-switch { width: 100%; justify-self: stretch; }
-  .view-switch :deep(.el-segmented__item) { min-width: 0; }
-  .canvas-actions { grid-column: auto; }
-  .canvas-actions :deep(.el-button span span) { display: none; }
-  .tracking-canvas.mode-dual { grid-template-columns: 1fr; }
-  .tracking-canvas { min-height: 540px; }
-  .split-pane > :deep(.ros-monitor-map),
-  .split-pane > :deep(.monitor-scene) { min-height: 500px; }
 }
 
 @media (max-width: 520px) {
   .operation-strip { grid-template-columns: 1fr; }
   .mission-summary { grid-column: auto; }
   .tracking-header { padding-inline: 12px; }
-  .canvas-actions { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .canvas-actions { display: grid; grid-template-columns: repeat(3, 1fr); }
   .canvas-actions :deep(.el-button) { width: 100%; padding-inline: 8px; }
 }
 </style>

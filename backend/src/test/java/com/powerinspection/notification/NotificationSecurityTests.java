@@ -69,8 +69,8 @@ class NotificationSecurityTests {
 
   @Test
   void anotherUserCannotReadMutateOrDeletePrivateNotification() throws Exception {
-    String dispatcherToken = login("dispatcher", "Disp@123");
-    String adminToken = login("admin", "Admin@123");
+    String dispatcherToken = login("dispatcher", "Aa123456");
+    String adminToken = login("admin", "Aa123456");
 
     mockMvc.perform(get("/api/v1/notifications/" + ADMIN_NOTIFICATION)
         .header("Authorization", bearer(dispatcherToken)))
@@ -93,8 +93,8 @@ class NotificationSecurityTests {
 
   @Test
   void globalNotificationStateIsIndependentPerUser() throws Exception {
-    String dispatcherToken = login("dispatcher", "Disp@123");
-    String adminToken = login("admin", "Admin@123");
+    String dispatcherToken = login("dispatcher", "Aa123456");
+    String adminToken = login("admin", "Aa123456");
 
     String listed = mockMvc.perform(get("/api/v1/notifications")
         .header("Authorization", bearer(dispatcherToken)))
@@ -133,8 +133,8 @@ class NotificationSecurityTests {
 
   @Test
   void workOrderEventIsPersistedPublishedListedAndMarkedRead() throws Exception {
-    String adminToken = login("admin", "Admin@123");
-    String dispatcherToken = login("dispatcher", "Disp@123");
+    String adminToken = login("admin", "Aa123456");
+    String dispatcherToken = login("dispatcher", "Aa123456");
     String created = mockMvc.perform(post("/api/v1/work-orders")
         .header("Authorization", bearer(adminToken))
         .contentType(MediaType.APPLICATION_JSON)

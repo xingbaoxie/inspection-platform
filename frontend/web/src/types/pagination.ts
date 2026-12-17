@@ -3,7 +3,9 @@ import type { Alarm, InspectionTask, Robot } from '@/types'
 export interface ListQuery {
   page?: number
   size?: number
-  sort?: 'updatedAt' | 'createdAt' | 'id'
+  mapId?: string
+  published?: boolean
+  sort?: 'name' | 'updatedAt' | 'createdAt' | 'id'
   direction?: 'asc' | 'desc'
   updatedAfter?: string
   q?: string

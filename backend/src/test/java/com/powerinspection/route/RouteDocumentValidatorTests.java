@@ -40,7 +40,7 @@ class RouteDocumentValidatorTests {
   }
 
   private JsonNode read(String group, String fixture) throws Exception {
-    Path path = Path.of("..", "contracts", "route-v3", group, fixture);
+    Path path = Path.of("..", "scripts", "test", "fixtures", "route-v3", group, fixture);
     return objectMapper.readTree(Files.readString(path));
   }
 }

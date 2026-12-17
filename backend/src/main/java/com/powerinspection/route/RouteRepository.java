@@ -14,6 +14,10 @@ public interface RouteRepository extends JpaRepository<RouteEntity, String> {
       )
       from RouteEntity r
       where (:status is null or r.status = :status)
+        and (:mapId is null or r.mapId = :mapId)
+        and (:published is null
+          or (:published = true and exists (select v.id from RouteRevisionEntity v where v.routeId = r.id))
+          or (:published = false and not exists (select v.id from RouteRevisionEntity v where v.routeId = r.id)))
         and (:updatedAfter is null or r.updatedAt >= :updatedAfter)
         and (:q is null or lower(r.name) like lower(concat('%', :q, '%')))
       """)
@@ -21,5 +25,7 @@ public interface RouteRepository extends JpaRepository<RouteEntity, String> {
       @Param("status") String status,
       @Param("updatedAfter") String updatedAfter,
       @Param("q") String q,
+      @Param("mapId") String mapId,
+      @Param("published") Boolean published,
       Pageable pageable);
 }

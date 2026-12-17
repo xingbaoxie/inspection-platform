@@ -87,10 +87,10 @@ class RobotInspectionDetectionControllerTests {
 
   @Test
   void onlyAdministratorCanImportRobotInspectionImages() throws Exception {
-    mockMvc.perform(importImage(login("dispatcher", "Disp@123"), "task_demo_active", "robot_demo_004", "cp_demo_101"))
+    mockMvc.perform(importImage(login("dispatcher", "Aa123456"), "task_demo_active", "robot_demo_004", "cp_demo_101"))
       .andExpect(status().isForbidden());
 
-    mockMvc.perform(importImage(login("admin", "Admin@123"), "task_demo_active", "robot_demo_004", "cp_demo_101"))
+    mockMvc.perform(importImage(login("admin", "Aa123456"), "task_demo_active", "robot_demo_004", "cp_demo_101"))
       .andExpect(status().isCreated())
       .andExpect(jsonPath("$.data.id").isString())
       .andExpect(jsonPath("$.data.taskId").value("task_demo_active"))
@@ -102,7 +102,7 @@ class RobotInspectionDetectionControllerTests {
 
   @Test
   void importedImagesCanBeFilteredByTaskAndCheckpoint() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
     String imageId = importedImageId(token, "task_demo_paused", "robot_demo_005", "cp_demo_201");
 
     mockMvc.perform(get("/api/v1/robot-inspection-images")
@@ -118,8 +118,8 @@ class RobotInspectionDetectionControllerTests {
 
   @Test
   void taskViewerCanReadInspectionImagesButCannotImportThem() throws Exception {
-    String adminToken = login("admin", "Admin@123");
-    String viewerToken = login("viewer", "View@123");
+    String adminToken = login("admin", "Aa123456");
+    String viewerToken = login("viewer", "Aa123456");
     String imageId = importedImageId(adminToken, "task_demo_active", "robot_demo_004", "cp_demo_101");
 
     mockMvc.perform(get("/api/v1/robot-inspection-images")
@@ -144,7 +144,7 @@ class RobotInspectionDetectionControllerTests {
         List.of(1, 2, 3, 4), "人员", null,
         Map.of("rawAnswer", "<box><1><2><3><4></box>"))
     ), List.of(), null));
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
     String imageId = importedImageId(token, "task_demo_active", "robot_demo_004", "cp_demo_101");
 
     String created = mockMvc.perform(post("/api/v1/detections/robot-image")
@@ -211,7 +211,7 @@ class RobotInspectionDetectionControllerTests {
   void robotImageDetectionDefaultsMissingRiskRulesToAlarmDisabled() throws Exception {
     given(locateAnythingGateway.detectCheckpoint(any()))
       .willReturn(new LocateAnythingResult(List.of(), List.of(), null));
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
     String imageId = importedImageId(token, "task_demo_active", "robot_demo_004", "cp_demo_101");
 
     mockMvc.perform(post("/api/v1/detections/robot-image")
@@ -231,7 +231,7 @@ class RobotInspectionDetectionControllerTests {
 
   @Test
   void robotImageDetectionRejectsInvalidAlarmSeverity() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
     String imageId = importedImageId(token, "task_demo_active", "robot_demo_004", "cp_demo_101");
 
     mockMvc.perform(post("/api/v1/detections/robot-image")
@@ -280,7 +280,7 @@ class RobotInspectionDetectionControllerTests {
     executionRepository.saveAndFlush(execution);
 
     String reportPath = "/api/v1/records/executions/exec-image-test";
-    String viewer = bearer(login("viewer", "View@123"));
+    String viewer = bearer(login("viewer", "Aa123456"));
     mockMvc.perform(get(reportPath).header("Authorization", viewer))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.points.length()").value(2))
         .andExpect(jsonPath("$.data.points[0].action").value("仅停留"))
@@ -333,7 +333,7 @@ class RobotInspectionDetectionControllerTests {
         .andExpect(status().isOk()).andExpect(jsonPath("$.data.id").value(capturedId));
     var matches = runRepository.search("task_demo_active", capturedId, null, org.springframework.data.domain.Pageable.unpaged());
     assertThat(matches.getTotalElements()).isEqualTo(1);
-    var completed = awaitRun(matches.getContent().get(0).getId(), login("viewer", "View@123"));
+    var completed = awaitRun(matches.getContent().get(0).getId(), login("viewer", "Aa123456"));
     assertThat(completed.path("sourceType").asText()).isEqualTo("ROUTE_SNAPSHOT");
     assertThat(completed.path("status").asText()).isEqualTo("SUCCEEDED");
     assertThat(completed.path("findings").get(0).path("label").asText()).isEqualTo("油迹");
@@ -349,7 +349,7 @@ class RobotInspectionDetectionControllerTests {
     String failedImage = objectMapper.readTree(failedUpload).path("data").path("id").asText();
     var failedRun = runRepository.search("task_demo_active", failedImage, null, org.springframework.data.domain.Pageable.unpaged())
         .getContent().get(0);
-    var failure = awaitRun(failedRun.getId(), login("viewer", "View@123"));
+    var failure = awaitRun(failedRun.getId(), login("viewer", "Aa123456"));
     assertThat(failure.path("status").asText()).isEqualTo("FAILED");
     assertThat(failure.path("errorMessage").asText()).contains("超时");
     assertThat(failure.path("alarmCount").asInt()).isZero();
@@ -358,7 +358,7 @@ class RobotInspectionDetectionControllerTests {
         .andExpect(jsonPath("$.data.points[1].photos[0].results[0].alarms.length()").value(1))
         .andExpect(jsonPath("$.data.points[3].cycle").value(2))
         .andExpect(jsonPath("$.data.points[3].photos[0].results[0].detail").value("模型连接超时"));
-    var csv = mockMvc.perform(get(reportPath + "/export").header("Authorization", bearer(login("dispatcher", "Disp@123"))))
+    var csv = mockMvc.perform(get(reportPath + "/export").header("Authorization", bearer(login("dispatcher", "Aa123456"))))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
     assertThat(csv).contains(capturedId, failedImage, "模型连接超时", "设备漏油", "油迹", "/model-files/");
 

@@ -5,12 +5,6 @@
       description="基于 ROS 地图配置起点、巡检点、朝向、禁行区及执行参数，校验后发布路线版本，再选择机器人部署。"
       :breadcrumbs="[{ label: '巡检业务' }, { label: '巡检规划' }]"
     >
-      <template #actions>
-        <el-button v-if="can('route:edit')" type="primary" :disabled="savingRoute" :loading="creatingRoute" @click="createRoute">
-          <el-icon><Plus /></el-icon>
-          新建路线
-        </el-button>
-      </template>
     </PageHeader>
 
     <el-alert v-if="initialLoadError" class="load-alert" type="error" :closable="false" :title="initialLoadError" />
@@ -31,19 +25,6 @@
         </div>
 
         <dl class="context-facts">
-          <div class="context-map">
-            <dt>地图资产</dt>
-            <dd>
-              <el-select :model-value="selectedMapAssetId" filterable placeholder="选择地图资产" popper-class="route-map-asset-popper" :loading="mapAssetsLoading || mapSwitching" :disabled="mapSwitching" @change="onMapAssetChange">
-                <el-option v-for="asset in availableAssets" :key="asset.id" :label="`${asset.yamlName} · ${asset.width}×${asset.height}`" :value="asset.id">
-                  <span class="map-asset-option">
-                    <span class="map-asset-option-name">{{ asset.yamlName }} · {{ asset.width }}×{{ asset.height }}</span>
-                    <time class="map-asset-option-time">{{ mapAssetTimeLabel(asset) }}</time>
-                  </span>
-                </el-option>
-              </el-select>
-            </dd>
-          </div>
           <div>
             <dt>保存状态</dt>
             <dd><span class="status-dot" :class="draftSaveState" />{{ draftSaveLabel }}</dd>
@@ -55,7 +36,7 @@
           </div>
         </dl>
 
-        <div v-if="can('route:edit')" class="context-actions">
+        <div v-if="can('route:edit')" class="context-actions" :inert="selectionLocked">
           <el-button :loading="validatingRoute" :disabled="hasUnsavedChanges || savingRoute" @click="validateDraft">校验</el-button>
           <el-button :loading="savingRoute" @click="saveDraft">保存草稿</el-button>
           <el-button type="primary" :title="publishBlockReason" :disabled="!canCreateRevision" :loading="creatingRevision" @click="createRevision">发布版本</el-button>
@@ -85,8 +66,35 @@
     <el-card shadow="never" class="workspace-card">
       <div class="route-workspace">
         <aside class="route-nav">
-          <div class="nav-heading"><strong>路线列表</strong><span>{{ routes.length }}</span></div>
-          <el-input v-model="routeKeyword" placeholder="搜索路线名称" clearable class="nav-search">
+          <div class="nav-map">
+            <label for="route-map-asset">地图资产</label>
+            <div class="nav-map-controls">
+              <el-select id="route-map-asset" :model-value="selectedMapAssetId" filterable placeholder="选择地图资产" popper-class="route-map-asset-popper" :loading="mapAssetsLoading || mapSwitching" :disabled="selectionLocked || !availableAssets.length" @change="onMapAssetChange">
+                <el-option v-for="asset in availableAssets" :key="asset.id" :label="`${asset.yamlName} · ${asset.width}×${asset.height}`" :value="asset.id">
+                  <span class="map-asset-option">
+                    <span class="map-asset-option-name">{{ asset.yamlName }} · {{ asset.width }}×{{ asset.height }}</span>
+                    <time class="map-asset-option-time">{{ mapAssetTimeLabel(asset) }}</time>
+                  </span>
+                </el-option>
+              </el-select>
+              <el-button v-if="canOperateRobot" size="small" type="primary" :disabled="!canPrepare" :loading="navigationPhase === 'MAP_STAGE' || navigationPhase === 'MAP_LOAD'" @click="prepareSelectedNavigation">
+                准备导航
+              </el-button>
+            </div>
+            <div v-if="can('robot:manage') && currentRoute" ref="navigationControls" class="nav-map-status">
+              <p role="status">{{ robotNavigationStatus }}</p>
+              <el-button v-if="canExitNavigation || navigationPhase === 'NAV_STOP'" size="small" link :loading="navigationPhase === 'NAV_STOP'" @click="exitNavigation">退出导航</el-button>
+            </div>
+          </div>
+          <div class="nav-heading"><strong>路线列表</strong><span>{{ mapRouteCount }}</span></div>
+          <div v-if="can('route:edit')" class="nav-actions" :inert="selectionLocked">
+            <el-button type="primary" :disabled="!selectedAsset || selectionLocked" :loading="creatingRoute" @click="createRoute"><el-icon><Plus /></el-icon>新建路线</el-button>
+            <div class="nav-secondary-actions">
+              <el-button :disabled="!currentRoute || savingRoute" @click="openRouteImport"><el-icon><Download /></el-icon>导入路线</el-button>
+              <el-button :disabled="!currentRoute || savingRoute || creatingCopy" :loading="creatingCopy" @click="copyRoute"><el-icon><CopyDocument /></el-icon>复制路线</el-button>
+            </div>
+          </div>
+          <el-input v-model="routeKeyword" placeholder="搜索当前地图下的路线" :disabled="!selectedAsset" clearable class="nav-search">
             <template #prefix>
               <el-icon><Search /></el-icon>
             </template>
@@ -97,9 +105,9 @@
             <button type="button" :class="{ active: routeStatusFilter === 'published' }" @click="routeStatusFilter = 'published'">已发布</button>
             <button type="button" :title="routeSort === 'time' ? '当前按创建时间排序，点击改为按名称排序' : '当前按名称排序，点击改为按创建时间排序'" @click="routeSort = routeSort === 'time' ? 'name' : 'time'"><el-icon><Sort /></el-icon></button>
           </div>
-          <div class="nav-list">
-            <div v-for="r in filteredRoutes" :key="r.id" class="nav-item" :class="{ active: selectedRouteId === r.id }">
-              <button type="button" class="nav-select" :disabled="savingRoute || deletingRoute" @click="selectRoute(r.id)">
+          <div class="nav-list" v-loading="listLoading">
+            <div v-for="r in routes" :key="r.id" class="nav-item" :class="{ active: selectedRouteId === r.id }">
+              <button type="button" class="nav-select" :disabled="selectionLocked" @click="selectRoute(r.id)">
                 <span class="nav-dot" :class="targetCount(r) > 0 ? 'ok' : 'idle'" />
                 <span class="nav-content">
                   <strong class="nav-name">{{ r.name }}</strong>
@@ -107,8 +115,8 @@
                   <time>{{ formatRouteTime(r.createdAt) }}</time>
                 </span>
               </button>
-              <el-dropdown v-if="can('route:edit')" trigger="click" :disabled="savingRoute || deletingRoute" @command="deleteRoute(r)">
-                <button type="button" class="nav-more" :aria-label="r.name + '的更多操作'" :disabled="savingRoute || deletingRoute">
+              <el-dropdown v-if="can('route:edit')" trigger="click" :disabled="selectionLocked" @command="deleteRoute(r)">
+                <button type="button" class="nav-more" :aria-label="r.name + '的更多操作'" :disabled="selectionLocked">
                   <el-icon><MoreFilled /></el-icon>
                 </button>
                 <template #dropdown>
@@ -118,23 +126,17 @@
                 </template>
               </el-dropdown>
             </div>
-            <div v-if="!filteredRoutes.length" class="nav-empty">
-              {{ routes.length ? '无匹配路线' : '暂无路线，请先新建' }}
+            <div v-if="!routes.length" class="nav-empty">
+              {{ !selectedAsset ? '暂无可用地图' : mapRouteCount ? '无匹配路线' : '当前地图暂无路线，请新建路线' }}
             </div>
           </div>
+          <el-button link :loading="checkingUnavailable" @click="findUnavailableRoutes">查看未关联或地图不可用的路线</el-button>
           <ListPagination :total="routeStore.total" :page="routePage" @change="loadRoutePage" />
-          <div v-if="can('route:edit')" class="nav-footer">
-            <el-button type="primary" plain :disabled="savingRoute" :loading="creatingRoute" @click="createRoute"><el-icon><Plus /></el-icon>新建路线</el-button>
-            <div class="nav-footer-secondary">
-              <el-button :disabled="!currentRoute || savingRoute || creatingCopy" :loading="creatingCopy" @click="copyRoute"><el-icon><CopyDocument /></el-icon>复制路线</el-button>
-              <el-button :disabled="!currentRoute || savingRoute" @click="openRouteImport"><el-icon><Download /></el-icon>导入路线</el-button>
-            </div>
-          </div>
         </aside>
 
         <main class="route-main">
           <template v-if="currentRoute">
-            <div class="editor-shell">
+            <div class="editor-shell" :inert="savingRoute || mapSwitching || creatingCopy || creatingRoute">
               <RosMapRouteEditor
                 ref="editorRef"
                 :key="currentRoute.id"
@@ -142,17 +144,78 @@
                 :initial-json="editorInitialJson ?? undefined"
                 :default-route-id="currentRoute.id"
                 :default-route-name="currentRoute.name"
-                :map-id="effectiveMapAssetId"
+                :map-id="selectedMapAssetId"
                 :live-overlay="routeRobotFrame"
+                :calibration="calibration"
+                :navigating="navigating"
+                :rosorin-base="rosorinBase"
+                @preview-pose="previewPose"
                 @change="onEditorChange"
-                @map-files-change="onMapFilesChange"
               >
-                <template v-if="can('robot:manage')" #view-controls>
-                  <div class="route-live-controls">
-                    <el-button size="small" :type="liveOverlayEnabled ? 'primary' : 'default'" plain :aria-pressed="liveOverlayEnabled" @click="toggleLiveOverlay">
-                      实时车位与扫描
+                <template #navigation-controls>
+                  <strong>{{ robotNavigation?.patrolActive ? '巡检执行中' : '单点导航' }}</strong>
+                  <p role="status">{{ robotNavigation?.patrolActive ? robotNavigationStatus : pointNavigationHint }}</p>
+                  <el-button v-if="canOperateRobot && activePointGoal" type="danger" :loading="stoppingPoint" @click="stopPointNavigation">停止本次导航</el-button>
+                </template>
+                <template v-if="canOperateRobot && !navigating" #view-controls>
+                  <div class="route-calibration-controls">
+                    <template v-if="calibration">
+                      <el-button size="small" type="primary" :disabled="!calibration.pose" :loading="navigationPhase === 'SET_INITIAL_POSE'" @click="confirmCalibration">确认位置</el-button>
+                      <el-button size="small" :disabled="navigationPhase === 'SET_INITIAL_POSE'" @click="cancelCalibration">取消</el-button>
+                      <span role="status">{{ calibration.pose ? '拖动蓝色三角调整位置，拖动箭头调整朝向' : '在地图空闲处按下并拖出车头方向' }}</span>
+                    </template>
+                    <template v-else>
+                      <el-button size="small" plain :disabled="!canCalibrate" @click="beginCalibration">
+                        {{ canCalibrate && !routeRobotFrame ? '设置初始位置' : '校正机器人位置' }}
+                      </el-button>
+                      <template v-if="rosorinBase">
+                        <el-button size="small" plain type="primary" :disabled="!editorRef?.selectedTarget || !previewReady"
+                          :title="editorRef?.selectedTarget ? '当前位置 → ' + editorRef.selectedTarget.name : '请先选择巡检点'"
+                          @click="previewSelected(editorRef?.selectedTarget ?? null)">预览路径</el-button>
+                        <el-button size="small" :disabled="!previewReady || !editorRef?.targets.length"
+                          title="从路线起点按巡检顺序分段规划" @click="previewRoute">预览整条路线</el-button>
+                      </template>
+                    </template>
+                    <el-button v-if="preview || previewMessage" size="small" @click="clearPreview">
+                      {{ previewing ? '取消预览' : '清除预览' }}
                     </el-button>
-                    <span v-if="liveOverlayEnabled && liveOverlayStatus" role="status">{{ liveOverlayStatus }}</span>
+                  </div>
+                  <div v-if="preview || previewMessage" class="path-summary" role="status">
+                    <span v-if="preview"><strong>{{ preview.label }} · {{ preview.lengthM.toFixed(2) }} m</strong>
+                      <small>{{ preview.segments.length }} 段 · 最大终点偏差 {{ (preview.maxErrorM * 100).toFixed(1) }} cm</small>
+                    </span>
+                    <span v-else>{{ previewMessage }}</span>
+                  </div>
+                </template>
+                <template v-if="canOperateRobot && !navigating" #point-controls="{ point, detectionTemplate }">
+                  <div class="point-test">
+                    <p v-if="initialClearance" class="zone-issue" role="status">{{ initialClearance }}</p>
+                    <p v-if="zoneIssue" class="zone-issue" role="status">{{ zoneIssue }}</p>
+                    <p v-else-if="robotNavigation?.keepout?.zones" class="point-test-hint">已核对 {{ robotNavigation.keepout.zones }} 个部署禁行区</p>
+                    <p v-if="robotNavigation?.mode === 'MANAGED_NAVIGATION' && !robotNavigation.pathPreviewEnabled && !calibration" class="point-test-hint">车端路径预览暂不可用</p>
+                    <div class="point-test-controls">
+                      <el-button size="small" type="primary" :disabled="!point || !rosorinBase || !canNavigateToPoint || pointActionRunning || !!zoneIssue" @click="confirmPointNavigation(point)">
+                        导航至此点
+                      </el-button>
+                      <el-button size="small" :loading="pointActionRunning" :disabled="!!pointActionBlock(point, detectionTemplate)" @click="runPointAction(point, detectionTemplate)">
+                        测试动作
+                      </el-button>
+                    </div>
+                    <p v-if="!point" class="point-test-hint">请先添加或选中巡检点</p>
+                    <p v-else-if="!rosorinBase" class="point-test-hint">请核对登记车型</p>
+                    <p v-else-if="pointNavigationHint" role="status">{{ pointNavigationHint }}</p>
+                    <p v-if="pointActionRunning || (point && pointActionResult?.pointId === point.id)" role="status">{{ pointActionResult?.message }}</p>
+                    <p v-else-if="point && rosorinBase && canNavigateToPoint && pointActionBlock(point, detectionTemplate)" class="point-test-hint">{{ pointActionBlock(point, detectionTemplate) }}</p>
+                    <template v-if="point && pointActionResult?.pointId === point.id">
+                      <el-image v-if="pointActionResult.imageUrl" class="point-test-image" :src="pointActionResult.imageUrl"
+                        :preview-src-list="[pointActionResult.imageUrl]" preview-teleported alt="巡检点测试照片" />
+                      <a v-if="pointActionResult.photoUrl" :href="pointActionResult.photoUrl" download="巡检点测试.jpg">下载测试照片</a>
+                      <ul v-if="pointActionResult.detection?.findings.length" class="point-test-findings">
+                        <li v-for="(finding, index) in pointActionResult.detection.findings" :key="index">
+                          {{ finding.label || finding.type }} · {{ Math.round(finding.score * 100) }}%
+                        </li>
+                      </ul>
+                    </template>
                   </div>
                 </template>
               </RosMapRouteEditor>
@@ -258,7 +321,7 @@
                     <el-table-column v-if="can('task:dispatch')" label="操作" width="106" fixed="right">
                       <template #default="{ row }">
                         <el-button v-if="canManualReconcile(row)" link type="warning" size="small" :loading="reconcilingDeploymentId === row.id" @click="reconcileDeployment(row)">重新对账</el-button>
-                        <el-button v-else-if="row.state === 'READY_FOR_ROBOT' && can('robot:manage') && can('route:edit')" link type="primary" size="small" @click="router.push({ name: 'RobotOperations', query: { robotId: row.robotId, deploymentId: row.id, mapAssetId: row.mapAssetId } })">准备导航</el-button>
+                        <el-button v-else-if="row.state === 'READY_FOR_ROBOT' && can('robot:manage') && can('route:edit')" link type="primary" size="small" @click="prepareDeploymentNavigation(row)">准备导航</el-button>
                         <span v-else>-</span>
                       </template>
                     </el-table-column>
@@ -267,44 +330,28 @@
               </el-collapse-item>
             </el-collapse>
           </template>
-          <el-empty v-else description="请选择或创建巡检路线" :image-size="80" />
+          <div v-else-if="draftLoading || (mapSwitching && !currentRoute)" v-loading="true" class="editor-shell" />
+          <div v-else-if="selectedAsset" class="editor-shell">
+            <RosMapRouteEditor :key="selectedAsset.id" embedded map-only :map-id="selectedAsset.id" />
+          </div>
+          <el-empty v-else description="暂无可用地图，请先在建图管理中创建或导入地图" :image-size="80" />
         </main>
       </div>
     </el-card>
 
-    <el-dialog
-      v-model="planningHandoffVisible"
-      title="选择规划路线"
-      width="min(620px, 92vw)"
-      :close-on-click-modal="!applyingPlanningHandoff"
-      :close-on-press-escape="!applyingPlanningHandoff"
-      :show-close="!applyingPlanningHandoff"
-      @closed="clearPlanningHandoffQuery"
-    >
-      <div v-if="planningHandoffAsset" class="planning-handoff">
-        <div class="planning-handoff-map">
-          <span><el-icon><MapLocation /></el-icon></span>
-          <div>
-            <small>可用二维地图</small>
-            <strong>{{ planningHandoffAsset.yamlName }}</strong>
-            <p>{{ planningHandoffAsset.width }}×{{ planningHandoffAsset.height }} px · {{ planningHandoffAsset.resolution }} m/px</p>
-          </div>
-          <el-tag type="success" effect="light">可用于规划</el-tag>
-        </div>
-        <p class="planning-handoff-intro">选择一个现有草稿，或新建路线。确认后地图会自动加载到规划画布。</p>
-        <el-radio-group v-model="planningHandoffRouteId" class="planning-route-options">
-          <el-radio value="__new__" border>
-            <span class="route-option-copy"><strong>新建路线</strong><small>创建空白路线并从该地图开始标注</small></span>
-          </el-radio>
-          <el-radio v-for="routeOption in routes" :key="routeOption.id" :value="routeOption.id" border>
-            <span class="route-option-copy"><strong>{{ routeOption.name }}</strong><small>{{ targetCount(routeOption) }} 个巡检点 · {{ routeLifecycleLabel(routeOption) }}</small></span>
-          </el-radio>
-        </el-radio-group>
-      </div>
+    <el-dialog v-model="switchPrompt" title="当前路线存在未保存的修改" width="min(440px, 92vw)"
+      :close-on-click-modal="false" @close="resolveSwitch('cancel')">
+      切换地图前，是否将修改保存到「{{ currentRoute?.name }}」？
       <template #footer>
-        <el-button :disabled="applyingPlanningHandoff" @click="planningHandoffVisible = false">取消</el-button>
-        <el-button type="primary" :loading="applyingPlanningHandoff" :disabled="!planningHandoffRouteId" @click="applyPlanningHandoff">加载地图并规划</el-button>
+        <el-button @click="resolveSwitch('cancel')">取消</el-button>
+        <el-button @click="resolveSwitch('discard')">放弃修改</el-button>
+        <el-button type="primary" @click="resolveSwitch('save')">保存并切换</el-button>
       </template>
+    </el-dialog>
+    <el-dialog v-model="showUnavailable" title="未关联或地图不可用的路线" width="min(480px, 92vw)">
+      <p v-if="unavailableRoutes.length">以下路线仅供查看，原有数据已保留。</p>
+      <el-empty v-else description="所有在用路线均已关联可用地图" :image-size="68" />
+      <p v-for="item in unavailableRoutes" :key="item.id">{{ item.name }} · {{ item.mapId || '未关联地图' }}</p>
     </el-dialog>
   </div>
 </template>
@@ -320,21 +367,23 @@ import PageHeader from '@/components/PageHeader.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import RosMapRouteEditor from '@/components/RosMapRouteEditor.vue'
 import { usePermission } from '@/composables/usePermission'
-import { useRouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
-import { useRouteStore } from '@/stores/route'
-import type { MapAsset, MapAssetUploadFiles, Route, RouteRevision } from '@/types'
+import { useRouteRobotOverlay, type PreviewLeg, type RobotPose } from '@/composables/useRouteRobotOverlay'
+import { usePlanningRouteStore } from '@/stores/route'
+import type { DetectionTemplate, ManualDetectionResponse, MapAsset, Route, RouteRevision } from '@/types'
 import type { RouteDeployment } from '@/types/routeDeployment'
-import type { PersistedRouteDraftReport, RouteDraftValidationReport, RouteExecutorDocument } from '@/types/routeExecutor'
+import type { KeepoutZone, EditableTarget, PersistedRouteDraftReport, RouteDraftValidationReport, RouteExecutorDocument } from '@/types/routeExecutor'
 import type { RobotHeartbeatStatus } from '@/types/robotHeartbeat'
 import { applySavedRouteDraft, keepLocalDraftAfterSaveFailure, restoreRouteDraft, routePublishBlockReason, serializeRouteDocument, type DraftSaveState } from '@/utils/route/draftPersistence'
 import { type NavigationMapStatus, compareLoadedMap, DEPLOYMENT_STATE_LABELS, deploymentEligibility, deploymentStateType, shortHash, shouldPollDeployment } from '@/utils/routeDeployment'
 import { useRobotStore } from '@/stores/robot'
+import { useAuthStore } from '@/stores/auth'
 import { connectionLabel, heartbeatVisual, offlineReasonLabel } from '@/utils/robotHeartbeatStatus'
 import { availableMapAssets } from '@/utils/mapAssetQuery'
 
-const routeStore = useRouteStore()
+const routeStore = usePlanningRouteStore()
 const { can } = usePermission()
 const robotStore = useRobotStore()
+const authStore = useAuthStore()
 const pageRoute = useRoute()
 const router = useRouter()
 
@@ -349,7 +398,6 @@ const savingRoute = ref(false)
 const deletingRoute = ref(false)
 const creatingRevision = ref(false)
 const validatingRoute = ref(false)
-const pendingMapFiles = ref<MapAssetUploadFiles | null>(null)
 const draftValidation = shallowRef<(RouteDraftValidationReport | PersistedRouteDraftReport) | null>(null)
 const draftState = shallowRef<PersistedRouteDraftReport | null>(null)
 const draftSaveState = ref<DraftSaveState>('unsaved')
@@ -377,7 +425,7 @@ async function checkLoadedMap() {
   checkingLoadedMap.value = true
   loadedMapResult.value = ''
   try {
-    const status = await http.get<NavigationMapStatus>(`/robots/${encodeURIComponent(robot)}/operations?active=true`)
+    const status = (robot === routeRobotId.value ? robotNavigation.value : undefined) ?? await http.get<NavigationMapStatus>(`/robots/${encodeURIComponent(robot)}/operations?active=true`)
     if (sequence === mapCheckSequence) {
       loadedMapResult.value = `${new Date().toLocaleTimeString()} 核对 · ${compareLoadedMap(revision, status)}`
     }
@@ -398,14 +446,17 @@ const mapAssets = ref<MapAsset[]>([])
 const mapAssetsLoading = ref(false)
 const mapSwitching = ref(false)
 const selectedMapAssetId = ref('')
-const planningHandoffVisible = ref(false)
-const planningHandoffAsset = shallowRef<MapAsset | null>(null)
-const planningHandoffRouteId = ref('')
-const applyingPlanningHandoff = ref(false)
+const unavailableRoutes = shallowRef<Route[]>([])
+const showUnavailable = ref(false)
+const checkingUnavailable = ref(false)
+const mapRouteCount = ref(0)
+const listLoading = ref(false)
+const draftLoading = ref(false)
+const selectionLocked = computed(() => navigating.value || savingRoute.value || deletingRoute.value ||
+  creatingRoute.value || creatingCopy.value || mapSwitching.value || draftLoading.value ||
+  creatingRevision.value || validatingRoute.value || creatingDeployment.value)
 const initialLoading = ref(false)
 const initialLoadError = ref('')
-const initializing = ref(false)
-let initializeRequest = 0
 const routeKeyword = ref('')
 const routeStatusFilter = ref<'all' | 'draft' | 'published'>('all')
 const routeSort = ref<'time' | 'name'>('time')
@@ -425,39 +476,283 @@ async function openDeploymentPanel() {
 
 const bottomPanels = ref<string[]>(['validation'])
 
-const routes = computed<Route[]>(() => routeStore.routes)
-const filteredRoutes = computed(() => {
-  const keyword = routeKeyword.value.trim().toLowerCase()
-  return [...routes.value]
-    .filter((route) => !keyword || route.name.toLowerCase().includes(keyword))
-    .filter((route) => routeStatusFilter.value === 'all' || (routeStatusFilter.value === 'published' ? routeLifecycleLabel(route) === '已发布' : routeLifecycleLabel(route) !== '已发布'))
-    .sort((left, right) => routeSort.value === 'name' ? left.name.localeCompare(right.name, 'zh-CN') : right.createdAt.localeCompare(left.createdAt))
-})
-const currentRoute = computed<Route | null>(() => routes.value.find((route) => route.id === selectedRouteId.value) ?? null)
 const availableAssets = computed(() => availableMapAssets(mapAssets.value))
-const effectiveMapAssetId = computed(() => selectedMapAssetId.value || draftState.value?.mapAssetId || currentRoute.value?.mapId)
-const liveOverlayEnabled = ref(false)
-const liveOverlayRobotId = computed(() => liveOverlayEnabled.value && can('robot:manage') && currentRoute.value && robotStore.robots.length === 1
+const selectedAsset = computed(() => availableAssets.value.find(asset => asset.id === selectedMapAssetId.value))
+const routes = computed(() => routeStore.routes.filter(route => route.mapId === selectedMapAssetId.value))
+// Keep the editor independent of pagination and search results.
+const currentRoute = shallowRef<Route | null>(null)
+const routePageActive = ref(false)
+const navigationControls = ref<HTMLElement>()
+const robotListError = ref(false)
+const canOperateRobot = computed(() => can('robot:manage') && can('route:edit'))
+const routeRobotId = computed(() => routePageActive.value && can('robot:manage') && currentRoute.value && robotStore.robots.length === 1
   ? robotStore.robots[0].id
   : '')
-const liveOverlayMap = computed(() => {
+const navigationMap = computed(() => {
   const loaded = editorRef.value?.loadedPlatformMap
-  if (!mapSwitching.value && !pendingMapFiles.value && loaded?.id === effectiveMapAssetId.value) return loaded
+  if (loaded?.id === selectedMapAssetId.value) return loaded
 })
-const { frame: routeRobotFrame, statusMessage } = useRouteRobotOverlay(liveOverlayRobotId, liveOverlayMap)
-const liveOverlayStatus = computed(() => {
-  if (!liveOverlayRobotId.value) return '等待平台识别联调小车'
-  if (pendingMapFiles.value || !effectiveMapAssetId.value) return '请先关联平台地图资产'
-  if (!liveOverlayMap.value) return '等待路线地图加载并核验'
-  return statusMessage.value
+const navigationSelection = computed(() => JSON.stringify([selectedRouteId.value, selectedMapAssetId.value]))
+const operatorId = computed(() => authStore.user?.id ?? '')
+const {
+  status: robotNavigation, statusMessage, frame: routeRobotFrame, phase: navigationPhase,
+  canPrepare, canExit: canExitNavigation, canCalibrate, calibration,
+  prepare: prepareNavigation, exit: exitNavigation, beginCalibration, previewPose, confirmCalibration, cancelCalibration,
+  previewPath, preview, previewMessage, previewing, canPreview, clearPreview,
+  canNavigateToPoint, activePointGoal, pointNavigationHint, stoppingPoint, navigateToPoint, stopPointNavigation,
+} = useRouteRobotOverlay(routeRobotId, navigationMap, navigationSelection, operatorId, canOperateRobot)
+const pointActionRunning = ref(false)
+const pointActionResult = shallowRef<{ pointId: string; message: string; photoUrl?: string; imageUrl?: string; detection?: ManualDetectionResponse }>()
+let pointActionContext: AbortController | undefined
+
+const initialClearance = computed(() => editorRef.value?.clearanceHint ?? '')
+const previewReady = computed(() => rosorinBase.value && canPreview.value && !pointActionRunning.value && !zoneIssue.value)
+
+function normalizedPose({ x, y, yaw }: RobotPose): RobotPose {
+  return { x, y, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)) }
+}
+
+function previewSelected(point: EditableTarget | null) {
+  if (!previewReady.value || !point) return
+  const name = '当前位置 → ' + point.name
+  void previewPath([{ name, start: null, target: normalizedPose(point) }], name)
+}
+
+function previewRoute() {
+  const editor = editorRef.value
+  if (!previewReady.value || !editor?.targets.length) return
+  if (editor.startHint) return ElMessage.warning(editor.startHint)
+  const form = editor.form
+  const origin = { x: form.startX, y: form.startY, yaw: form.startYaw, name: '路线起点' }
+  const points = [origin, ...editor.targets]
+  if (form.returnToStart) points.push(origin)
+  const legs: PreviewLeg[] = points.slice(1).map((point, i) => ({
+    name: points[i].name + ' → ' + point.name,
+    start: normalizedPose(points[i]), target: normalizedPose(point),
+  }))
+  void previewPath(legs, form.returnToStart ? '整条路线（含返程）' : '整条路线')
+}
+
+function zoneSignature(zones: KeepoutZone[]) {
+  return JSON.stringify(zones.filter(z => z.enabled).map(z =>
+    [z.id, z.mask_padding_m, z.polygon.map(p => [p.x, p.y])]).sort(([a], [b]) => String(a).localeCompare(String(b))))
+}
+
+const draftZones = computed(() => {
+  const editor = editorRef.value
+  if (!editor?.keepoutZones.some(z => z.enabled)) return []
+  const doc = editor.exportDocument()
+  return doc.version === 3 ? doc.keepout_zones.filter(z => z.enabled) : []
 })
-function toggleLiveOverlay() {
-  liveOverlayEnabled.value = !liveOverlayEnabled.value
-  if (liveOverlayEnabled.value && !robotStore.robots.length) {
-    void robotStore.load().catch(() => ElMessage.error('无法读取联调小车信息'))
+function matchesDraftZones(deployment: RouteDeployment) {
+  const revision = revisions.value.find(r => r.id === deployment.routeRevisionId && r.contentSha256 === deployment.routeContentSha256)
+  const zones = revision?.executorJson?.keepout_zones as KeepoutZone[] | undefined
+  return Array.isArray(zones) && zoneSignature(zones) === zoneSignature(draftZones.value)
+}
+
+async function prepareSelectedNavigation() {
+  if (!draftZones.value.length) return prepareNavigation()
+  const routeId = selectedRouteId.value
+  const robot = routeRobotId.value
+  const asset = navigationMap.value
+  if (!routeId || !asset || !canPrepare.value) return
+  await loadDeploymentData(routeId, true)
+  if (!canPrepare.value || selectedRouteId.value !== routeId || robot !== routeRobotId.value ||
+      asset.id !== navigationMap.value?.id || !draftZones.value.length) return
+  const matches = deployments.value.filter(d => d.state === 'READY_FOR_ROBOT' && d.robotId === robot &&
+    d.mapAssetId === asset.id && d.mapImageSha256 === asset.pgmSha256 && matchesDraftZones(d))
+  if (!deploymentError.value && matches.length === 1) return prepareNavigation(matches[0].id)
+  ElMessage.warning(matches.length > 1 ? '有多个匹配的部署，请指定版本准备导航' : '请先发布并部署当前禁行区，再按部署准备导航')
+  await openDeploymentPanel()
+}
+
+const zoneIssue = computed(() => {
+  const state = robotNavigation.value
+  if (state?.mode !== 'MANAGED_NAVIGATION') return ''
+  const binding = state.keepout
+  if (!draftZones.value.length && !binding?.zones) return ''
+  if (!binding || !state.filterReady) return '禁行区未生效，请按已部署的路线准备导航'
+  const deployment = deployments.value.find(d => d.id === binding.deploymentId && d.robotId === routeRobotId.value &&
+    d.routeContentSha256 === binding.routeSha && d.mapAssetId === navigationMap.value?.id &&
+    d.mapImageSha256 === navigationMap.value?.pgmSha256)
+  if (!deployment || binding.zones !== draftZones.value.length || !matchesDraftZones(deployment))
+    return '当前禁行区与车端部署不一致，请核对路线版本'
+  return ''
+})
+watch(() => {
+  const editor = editorRef.value
+  if (!editor) return ''
+  const f = editor.form
+  return JSON.stringify([editor.selectedTarget?.id, editor.targets.map(p => [p.id, p.name, p.x, p.y, p.yaw]),
+    f.startX, f.startY, f.startYaw, f.returnToStart, editor.keepoutZones, zoneIssue.value])
+}, clearPreview, { flush: 'sync' })
+
+function clearPointAction() {
+  pointActionContext?.abort()
+  pointActionContext = undefined
+  const photo = pointActionResult.value?.photoUrl
+  if (photo) URL.revokeObjectURL(photo)
+  pointActionResult.value = undefined
+  pointActionRunning.value = false
+}
+
+watch([navigationSelection, routeRobotId, operatorId], clearPointAction, { flush: 'sync' })
+onUnmounted(clearPointAction)
+
+async function confirmPointNavigation(point: EditableTarget | null) {
+  if (!point || !rosorinBase.value || !canNavigateToPoint.value || pointActionRunning.value || zoneIssue.value) return
+  const selection = navigationSelection.value
+  const session = robotNavigation.value?.sessionId
+  const goal = { name: point.name, x: point.x, y: point.y, yaw: Math.atan2(Math.sin(point.yaw), Math.cos(point.yaw)) }
+  try {
+    await ElMessageBox.confirm(
+      `${initialClearance.value ? initialClearance.value + '。' : ''}小车将导航至「${goal.name}」，到点朝向 ${(goal.yaw * 180 / Math.PI).toFixed(0)}°。请确认通道已清空，尤其注意低于雷达的脚轮和线缆。`,
+      '导航至此点', { type: 'warning', confirmButtonText: '开始导航', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  if (!rosorinBase.value || selection !== navigationSelection.value || session !== robotNavigation.value?.sessionId || pointActionRunning.value) return
+  const selected = editorRef.value?.selectedTarget
+  if (!selected || selected.id !== point.id || JSON.stringify(normalizedPose(selected)) !== JSON.stringify(normalizedPose(goal)) || zoneIssue.value) return
+  clearPreview()
+  await navigateToPoint(goal)
+}
+
+function pointActionBlock(point: EditableTarget | null, template?: DetectionTemplate, checkingDuringAction = false) {
+  if (!point) return '请先添加或选中巡检点'
+  if (!rosorinBase.value) return '请核对登记车型'
+  if (!canNavigateToPoint.value) return pointNavigationHint.value || '请核对定位和停车状态'
+  if (pointActionRunning.value && !checkingDuringAction) return '正在执行动作'
+  const pose = routeRobotFrame.value?.pose
+  if (!pose || !robotNavigation.value?.stationary) return '等待小车停稳'
+  const yawDelta = pose.yaw - point.yaw
+  if (Math.hypot(pose.x - point.x, pose.y - point.y) > 0.10 ||
+      Math.abs(Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta))) > 0.35) {
+    return '请先让小车到达该点并对准朝向'
+  }
+  if (point.detectionTemplateId !== undefined) {
+    if (!can('detection:manage')) return '当前账号没有图片检测权限'
+    const enabled = template?.items.filter(item => item.enabled)
+    if (!enabled?.length || enabled.some(item => !item.prompt?.trim())) return '请选择含有效检测项的模板'
+  }
+  return ''
+}
+
+function pointActionDelay(ms: number, signal: AbortSignal) {
+  return new Promise<void>(resolve => {
+    const timer = window.setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+    function done() {
+      window.clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+  })
+}
+
+async function runPointAction(point: EditableTarget | null, template?: DetectionTemplate) {
+  if (!point || pointActionBlock(point, template)) return
+  clearPointAction()
+  const target = { ...point }
+  const robot = routeRobotId.value
+  const session = robotNavigation.value?.sessionId
+  const controller = new AbortController()
+  const { signal } = controller
+  pointActionContext = controller
+  pointActionRunning.value = true
+  const verifyPosition = () => {
+    signal.throwIfAborted()
+    const reason = pointActionBlock(target, template, true)
+    if (reason || robotNavigation.value?.sessionId !== session) throw new Error(reason || '导航会话已改变')
+  }
+  const update = (message: string) => {
+    pointActionResult.value = { ...pointActionResult.value, pointId: target.id, message }
+  }
+  try {
+    const wait = Math.max(0, target.taskDuration || 0)
+    const end = performance.now() + wait * 1000
+    while (performance.now() < end) {
+      verifyPosition()
+      const remaining = end - performance.now()
+      update(`正在停留 · 还剩 ${Math.ceil(remaining / 1000)} 秒`)
+      await pointActionDelay(Math.min(1000, remaining), signal)
+    }
+    verifyPosition()
+    const detect = target.detectionTemplateId !== undefined && template
+    if (!target.capturePhoto && !detect) {
+      update('停留测试完成')
+      return
+    }
+    update('正在获取车端照片')
+    const photo = await http.get<Blob>(`/robots/${encodeURIComponent(robot)}/preview`, {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    })
+    verifyPosition()
+    if (photo.type !== 'image/jpeg' || !photo.size) throw new Error('车端暂未返回可用照片')
+    const photoUrl = URL.createObjectURL(photo)
+    pointActionResult.value = { pointId: target.id, photoUrl, imageUrl: photoUrl, message: '已获取测试照片' }
+    if (!detect) return
+
+    const form = new FormData()
+    form.append('image', photo, 'checkpoint-test.jpg')
+    form.append('detections', JSON.stringify(detect.items.map(item => ({ ...item, alarmMode: 'OFF' }))))
+    update('正在识别测试照片')
+    let result = await resourcesApi.manualLocateDetection(form)
+    const deadline = performance.now() + 180_000
+    while (result.status === 'RUNNING' && !signal.aborted) {
+      if (performance.now() >= deadline) throw new Error('等待识别结果超时')
+      await pointActionDelay(2000, signal)
+      signal.throwIfAborted()
+      result = await resourcesApi.getManualLocateDetection(result.requestId)
+    }
+    signal.throwIfAborted()
+    if (result.status !== 'SUCCEEDED') throw new Error(result.errorMessage || '识别未完成')
+    pointActionResult.value = { pointId: target.id, photoUrl, imageUrl: result.resultImageUrl || photoUrl, detection: result,
+      message: `识别完成 · ${result.findings.length} 项结果` }
+  } catch (failure) {
+    if (!signal.aborted) update(`动作失败 · ${errorMessage(failure, '请重试')}`)
+  } finally {
+    if (pointActionContext === controller) pointActionRunning.value = false
   }
 }
-watch(selectedRouteId, () => { liveOverlayEnabled.value = false }, { flush: 'sync' })
+const rosorinBase = computed(() => robotStore.robots.length === 1 &&
+  /^ROSOrin(?:[_ -]Mecanum)?$/i.test(robotStore.robots[0].model?.trim()))
+const navigating = computed(() => !!activePointGoal.value || !!robotNavigation.value?.patrolActive || !!robotNavigation.value?.execution)
+const robotNavigationStatus = computed(() => {
+  if (robotListError.value) return '无法读取平台机器人列表'
+  if (robotStore.robots.length > 1) return '当前页面需要一台联调小车'
+  if (!routeRobotId.value) return '等待平台识别联调小车'
+  return statusMessage.value
+})
+
+function prepareDeploymentNavigation(deployment: RouteDeployment) {
+  const map = navigationMap.value
+  if (!map || map.id !== deployment.mapAssetId || map.pgmSha256 !== deployment.mapImageSha256) {
+    ElMessage.warning('请先在左侧选择此部署对应的地图版本')
+    return
+  }
+  if (deployment.robotId !== routeRobotId.value) {
+    ElMessage.warning('此部署机器人与当前联调小车不一致')
+    return
+  }
+  if (draftZones.value.length && !matchesDraftZones(deployment)) {
+    ElMessage.warning('所选部署与当前启用的禁行区不一致')
+    return
+  }
+  navigationControls.value?.scrollIntoView({ block: 'nearest' })
+  if (canPrepare.value || robotNavigation.value?.mode === 'MANAGED_NAVIGATION') {
+    void prepareNavigation(deployment.id)
+  } else {
+    ElMessage.warning(robotNavigationStatus.value)
+  }
+}
+
+watch([routePageActive, () => can('robot:manage')], ([active, allowed]) => {
+  if (!active || !allowed || robotStore.robots.length) return
+  robotListError.value = false
+  void robotStore.load().catch(() => { robotListError.value = true })
+})
 
 const draftSaveLabel = computed(() => ({ unsaved: '未保存', saving: '保存中', saved: '已保存', failed: '保存失败' })[draftSaveState.value])
 const publishBlockReason = computed(() => routePublishBlockReason(Boolean(currentRoute.value), hasUnsavedChanges.value, draftState.value))
@@ -470,7 +765,7 @@ const validationLabel = computed(() => {
 })
 const validationTone = computed(() => draftValidation.value?.publishable ? 'is-success' : draftValidation.value?.valid ? 'is-warning' : 'is-muted')
 const workflowSteps = computed(() => [
-  { title: '地图准备', description: pendingMapFiles.value ? '已导入地图文件' : effectiveMapAssetId.value ? '已关联地图资产' : '选择资产或导入地图' },
+  { title: '地图准备', description: selectedMapAssetId.value ? '已关联地图资产' : '选择地图资产' },
   { title: '路线标注', description: '设置起点与巡检点' },
   { title: '参数配置', description: '配置执行参数' },
   { title: '发布校验', description: '检查路线与配置' },
@@ -480,7 +775,7 @@ const workflowStage = computed(() => {
   if (revisions.value.length) return 5
   if (draftValidation.value?.checkedAt && !hasUnsavedChanges.value && draftSaveState.value === 'saved') return 4
   if (draftSaveState.value === 'saved') return 3
-  if (effectiveMapAssetId.value || pendingMapFiles.value) return 2
+  if (selectedMapAssetId.value) return 2
   return 1
 })
 const deploymentRobots = computed(() => deploymentRobotStatuses.value.flatMap((status) => {
@@ -500,21 +795,6 @@ const selectedDeploymentRobot = computed(() => deploymentRobots.value.find((robo
 const canCreateDeployment = computed(() => Boolean(
   can('task:dispatch') && selectedRevisionId.value && selectedDeploymentRobot.value?.eligibility.eligible && !creatingDeployment.value,
 ))
-
-watch(
-  routes,
-  (routes) => {
-    if (initializing.value || deletingRoute.value) return
-    if (routes.length && !routes.some((route) => route.id === selectedRouteId.value)) {
-      void selectRoute(routes[0].id)
-    } else if (!routes.length) {
-      selectedRouteId.value = ''
-      pendingDoc.value = null
-      pendingMapFiles.value = null
-    }
-  },
-  { immediate: true },
-)
 
 watch(
   [selectedRouteId, () => bottomPanels.value.includes('deployment')],
@@ -540,58 +820,98 @@ function formatRouteTime(value: string) {
   return `${date.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })} ${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
 }
 
+const mapPreference = () => 'routePlan.map.' + operatorId.value
+let searchTimer: number | undefined
+let listRequest = 0
+
 async function initializeRoutePlan() {
-  const requestId = ++initializeRequest
   initialLoading.value = true
-  initialLoadError.value = ''
-  initializing.value = true
-  routePage.value = 0
-  selectedRouteId.value = ''
   routeStore.clear()
   try {
-    void loadAvailableMapAssets()
-    const handoffMapAssetId = queryText(pageRoute.query.mapAssetId)
-
-
-    const applied = await routeStore.load({ page: 0, size: 20 })
-    if (!applied || requestId !== initializeRequest) return
-
-    const firstRouteId = routes.value[0]?.id ?? ''
-    selectedRouteId.value = firstRouteId
-    initialLoading.value = false
-    await loadDraft(firstRouteId)
-    if (handoffMapAssetId) await preparePlanningHandoff(handoffMapAssetId)
+    await loadAvailableMapAssets()
+    const requested = queryText(pageRoute.query.mapAssetId)
+    let saved: string | null = null
+    try { saved = localStorage.getItem(mapPreference()) } catch { /* Storage may be disabled. */ }
+    const assets = availableAssets.value
+    const requestedAsset = assets.find(asset => asset.id === requested)
+    if (requested && !requestedAsset) ElMessage.warning('指定地图不可用，请核对地图资产')
+    const asset = requestedAsset ?? assets.find(item => item.id === saved)
+      ?? [...assets].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
+    if (asset) await switchMap(asset.id)
+    if (requested) clearPlanningHandoffQuery()
   } catch (error) {
-    if (requestId === initializeRequest) {
-      initialLoadError.value = errorMessage(error, '请检查网络连接、登录状态和后端服务')
-      if (pageRoute.query.mapAssetId) clearPlanningHandoffQuery()
-    }
+    initialLoadError.value = errorMessage(error, '路线规划加载失败')
   } finally {
-    if (requestId === initializeRequest) {
-      initializing.value = false
-      initialLoading.value = false
-    }
+    initialLoading.value = false
   }
 }
 
+async function findUnavailableRoutes() {
+  checkingUnavailable.value = true
+  const ids = new Set(availableAssets.value.map(asset => asset.id))
+  const missing: Route[] = []
+  try {
+    for (let page = 0; ; page++) {
+      const result = await resourcesApi.listRouteSummaries({ page, size: 200, sort: 'id' })
+      missing.push(...result.items.filter(route => !route.mapId || !ids.has(route.mapId)))
+      if (!result.hasMore) break
+    }
+    unavailableRoutes.value = missing
+    showUnavailable.value = true
+  } catch {
+    ElMessage.warning('暂时无法检查未关联地图的历史路线')
+  } finally {
+    checkingUnavailable.value = false
+  }
+}
+
+function resetFilters() {
+  routeKeyword.value = ''
+  routeStatusFilter.value = 'all'
+  routeSort.value = 'time'
+}
+
+watch([routeKeyword, routeStatusFilter, routeSort], () => {
+  window.clearTimeout(searchTimer)
+  if (mapSwitching.value || creatingRoute.value || creatingCopy.value) return
+  searchTimer = window.setTimeout(() => void loadRoutePage(0), 200)
+}, { flush: 'sync' })
+
 async function loadRoutePage(page: number) {
-  if (!(await confirmDiscardChanges())) return
-  routePage.value = page
-  const applied = await routeStore.load({ page, size: 20 })
-  if (!applied) return
+  window.clearTimeout(searchTimer)
+  const mapId = selectedMapAssetId.value
+  if (!mapId) return false
+  const request = ++listRequest
+  listLoading.value = true
+  const published = routeStatusFilter.value === 'all' ? undefined : routeStatusFilter.value === 'published'
+  const q = routeKeyword.value.trim()
+  const byName = routeSort.value === 'name'
+  try {
+    const applied = await routeStore.load({ mapId, page, size: 20, q, published,
+      sort: byName ? 'name' : 'createdAt', direction: byName ? 'asc' : 'desc' })
+    if (!applied || request !== listRequest) return false
+    if (!q && published === undefined) mapRouteCount.value = routeStore.total
+    if (page && !routes.value.length) return loadRoutePage(Math.max(0, Math.ceil(routeStore.total / 20) - 1))
+    routePage.value = page
+    initialLoadError.value = ''
+    return true
+  } catch (error) {
+    if (request === listRequest) initialLoadError.value = errorMessage(error, '路线列表加载失败')
+    return false
+  } finally {
+    if (request === listRequest) listLoading.value = false
+  }
 }
 
 async function selectRoute(id: string) {
-  if (id === selectedRouteId.value) return true
-  if (!(await confirmDiscardChanges())) return false
-  selectedRouteId.value = id
+  if (selectionLocked.value || id === selectedRouteId.value || !routes.value.some(route => route.id === id)) return
+  if (!(await confirmDiscardChanges())) return
   await loadDraft(id)
-  return true
 }
 
 async function loadDraft(routeId: string) {
-  pendingMapFiles.value = null
-  selectedMapAssetId.value = ''
+  selectedRouteId.value = routeId
+  currentRoute.value = null
   pendingDoc.value = null
   editorInitialJson.value = null
   draftValidation.value = null
@@ -608,20 +928,24 @@ async function loadDraft(routeId: string) {
   if (!routeId) {
     return
   }
+  draftLoading.value = true
   try {
     if (can('route:edit') && !bottomPanels.value.includes('deployment')) {
       void resourcesApi.listRouteRevisions(routeId).then(list => list.forEach(rememberRevision))
         .catch(() => { /* The deployment panel offers a retry with error details. */ })
     }
-    const [state] = await Promise.all([
+    const [state, detail] = await Promise.all([
       resourcesApi.getRouteDraft(routeId),
-      routeStore.loadOne(routeId),
+      resourcesApi.getRoute(routeId),
     ])
     if (routeId !== selectedRouteId.value) return
+    if (detail.mapId !== selectedMapAssetId.value || (state.mapAssetId && state.mapAssetId !== detail.mapId)) {
+      throw new Error('路线与草稿的地图关联不一致，已停止加载，请核对原始数据')
+    }
+    currentRoute.value = detail
     draftState.value = state
-    selectedMapAssetId.value = state.mapAssetId || routeStore.getRouteById(routeId)?.mapId || ''
     draftValidation.value = state
-    const restored = restoreRouteDraft(state, routeStore.getRouteById(routeId)?.executorJson ?? null)
+    const restored = restoreRouteDraft(state, detail.executorJson ?? null)
     pendingDoc.value = restored.document
     editorInitialJson.value = restored.document
     persistedDocument.value = restored.persistedDocument
@@ -629,11 +953,12 @@ async function loadDraft(routeId: string) {
     hasUnsavedChanges.value = false
   } catch (error) {
     if (routeId !== selectedRouteId.value) return
-    pendingDoc.value = routeStore.getRouteById(routeId)?.executorJson ?? null
-    selectedMapAssetId.value = routeStore.getRouteById(routeId)?.mapId || ''
-    editorInitialJson.value = pendingDoc.value
+    currentRoute.value = null
+    selectedRouteId.value = ''
     draftSaveState.value = 'failed'
     ElMessage.error(errorMessage(error, '草稿加载失败'))
+  } finally {
+    draftLoading.value = false
   }
 }
 
@@ -651,8 +976,29 @@ async function loadAvailableMapAssets() {
 }
 
 async function onMapAssetChange(value: unknown) {
-  const mapAssetId = typeof value === 'string' ? value : ''
-  if (mapAssetId) await applyMapAssetSelection(mapAssetId)
+  if (typeof value !== 'string' || selectionLocked.value || value === selectedMapAssetId.value) return
+  await switchMap(value)
+}
+
+async function switchMap(mapId: string) {
+  mapSwitching.value = true
+  try {
+    const asset = await requireUsableMapAsset(mapId)
+    if (navigating.value || !(await confirmUnsavedMapSwitch()) || navigating.value) return
+    mapAssets.value = mapAssets.value.map(item => item.id === mapId ? asset : item)
+    routeStore.clear()
+    mapRouteCount.value = 0
+    routePage.value = 0
+    resetFilters()
+    selectedMapAssetId.value = mapId
+    await loadDraft('')
+    try { localStorage.setItem(mapPreference(), mapId) } catch { /* Map selection still works without storage. */ }
+    if (await loadRoutePage(0)) await loadDraft(routes.value[0]?.id ?? '')
+  } catch (error) {
+    ElMessage.error(errorMessage(error, '切换地图失败'))
+  } finally {
+    mapSwitching.value = false
+  }
 }
 
 function errorMessage(error: unknown, fallback: string) {
@@ -660,22 +1006,27 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 async function createRoute() {
-  if (creatingRoute.value || savingRoute.value) return null
-  if (!(await confirmDiscardChanges())) return null
+  const asset = selectedAsset.value
+  if (!asset || selectionLocked.value) return
+  let name: string
+  try {
+    let nextNumber = mapRouteCount.value + 1
+    while (routes.value.some(route => route.name === '巡检路线 ' + nextNumber)) nextNumber++
+    const result = await ElMessageBox.prompt('所属地图 · ' + asset.yamlName, '新建路线', {
+      inputValue: '巡检路线 ' + nextNumber,
+      inputPlaceholder: '请输入路线名称', inputPattern: /\S/, inputErrorMessage: '请输入路线名称',
+      confirmButtonText: '创建', cancelButtonText: '取消',
+    })
+    name = result.value.trim()
+  } catch { return }
+  if (!(await confirmDiscardChanges()) || selectionLocked.value) return
   creatingRoute.value = true
   try {
-    const route = await routeStore.createRoute(`巡检路线 ${routes.value.length + 1}`)
-    routePage.value = 0
-    try {
-      const applied = await routeStore.load({ page: 0, size: 20 })
-      if (!applied) return
-      routeStore.ensureRoute(route)
-    } catch (error) {
-      ElMessage.warning(errorMessage(error, '路线已创建，但列表刷新失败，请稍后重试'))
-    }
-    selectedRouteId.value = route.id
+    const route = await routeStore.createRoute(name, '', asset.id)
+    resetFilters()
+    await loadRoutePage(0)
     await loadDraft(route.id)
-    ElMessage.success('路线已创建，请加载 YAML/PGM 地图并开始标注')
+    ElMessage.success('路线已创建，可以开始标注')
     return route
   } catch (error) {
     ElMessage.error(errorMessage(error, '路线创建失败'))
@@ -692,14 +1043,8 @@ function onEditorChange(doc: RouteExecutorDocument) {
   if (hasUnsavedChanges.value) draftSaveState.value = 'unsaved'
 }
 
-function onMapFilesChange(files: MapAssetUploadFiles) {
-  pendingMapFiles.value = files
-  selectedMapAssetId.value = ''
-  hasUnsavedChanges.value = true
-  draftSaveState.value = 'unsaved'
-}
-
 async function saveDraft() {
+  if (editorRef.value?.startHint) return ElMessage.warning(editorRef.value.startHint)
   const route = currentRoute.value
   const document = pendingDoc.value
   if (!route || !document) {
@@ -711,23 +1056,15 @@ async function saveDraft() {
     ElMessage.error(`路线标注未通过安全检查：${annotationProblems.join('；')}`)
     return
   }
-  if (!effectiveMapAssetId.value && !pendingMapFiles.value) {
-    ElMessage.warning('请先导入完整的 YAML/PGM 地图')
+  const mapId = selectedMapAssetId.value
+  if (!mapId || route.mapId !== mapId || editorRef.value?.loadedPlatformMap?.id !== mapId) {
+    ElMessage.warning('请等待当前路线对应的地图加载完成')
     return
   }
   if (savingRoute.value) return
   savingRoute.value = true
   draftSaveState.value = 'saving'
-  let uploadedAsset: MapAsset | null = null
   try {
-    if (pendingMapFiles.value) {
-      const form = new FormData()
-      form.append('yaml', pendingMapFiles.value.yaml)
-      form.append('pgm', pendingMapFiles.value.pgm)
-      uploadedAsset = await resourcesApi.uploadMapAsset(form)
-    }
-    const mapId = uploadedAsset?.id ?? effectiveMapAssetId.value
-    if (!mapId) throw new Error('地图资产上传失败')
     const saved = await resourcesApi.saveRouteDraft(
       route.id,
       document,
@@ -735,29 +1072,21 @@ async function saveDraft() {
       mapId,
     )
     const normalizedDocument = applySavedRouteDraft(saved)
-    await routeStore.saveExecutorRoute(route.id, normalizedDocument, mapId)
+    const updated = await routeStore.saveExecutorRoute(route.id, normalizedDocument, mapId)
     if (selectedRouteId.value !== route.id) return
+    currentRoute.value = updated
     draftState.value = saved
     draftValidation.value = saved
     pendingDoc.value = normalizedDocument
     editorInitialJson.value = normalizedDocument
     persistedDocument.value = serializeRouteDocument(normalizedDocument)
-    pendingMapFiles.value = null
-    selectedMapAssetId.value = mapId
-    void loadAvailableMapAssets()
+    void loadRoutePage(routePage.value)
     hasUnsavedChanges.value = false
     draftSaveState.value = 'saved'
     ElMessage[saved.publishable ? 'success' : 'warning'](saved.publishable ? '草稿已保存，可创建路线修订' : '草稿已保存，但存在 ERROR，暂不可发布')
   } catch (error) {
     draftSaveState.value = 'failed'
     pendingDoc.value = keepLocalDraftAfterSaveFailure(pendingDoc.value)
-    if (uploadedAsset) {
-      try {
-        await resourcesApi.removeMapAsset(uploadedAsset.id)
-      } catch {
-        // 请求超时后资产可能已被草稿引用，交由后端引用保护处理。
-      }
-    }
     ElMessage.error(errorMessage(error, '草稿保存失败'))
   } finally {
     savingRoute.value = false
@@ -767,16 +1096,12 @@ async function saveDraft() {
 async function copyRoute() {
   const sourceRoute = currentRoute.value
   if (!sourceRoute || creatingCopy.value || savingRoute.value) return
-  if (pendingMapFiles.value) {
-    ElMessage.warning('当前地图尚未保存，请先保存草稿再复制路线')
-    return
-  }
   creatingCopy.value = true
   try {
     const copyName = `${sourceRoute.name} 副本`
-    const created = await routeStore.createRoute(copyName, sourceRoute.description)
+    const created = await routeStore.createRoute(copyName, sourceRoute.description, selectedMapAssetId.value)
     const sourceDocument = pendingDoc.value ?? sourceRoute.executorJson ?? null
-    const mapId = effectiveMapAssetId.value
+    const mapId = selectedMapAssetId.value
 
     if (sourceDocument && mapId) {
       const copiedDocument = JSON.parse(JSON.stringify(sourceDocument)) as RouteExecutorDocument
@@ -789,15 +1114,8 @@ async function copyRoute() {
       await routeStore.saveExecutorRoute(created.id, applySavedRouteDraft(saved), mapId)
     }
 
-    routePage.value = 0
-    try {
-      const applied = await routeStore.load({ page: 0, size: 20 })
-      if (!applied) return
-      routeStore.ensureRoute(created)
-    } catch (error) {
-      ElMessage.warning(errorMessage(error, '路线已复制，但列表刷新失败，请稍后重试'))
-    }
-    selectedRouteId.value = created.id
+    resetFilters()
+    await loadRoutePage(0)
     await loadDraft(created.id)
     ElMessage.success('路线已复制')
   } catch (error) {
@@ -816,40 +1134,11 @@ function queryText(value: unknown) {
   return typeof value === 'string' ? value : ''
 }
 
-async function preparePlanningHandoff(mapAssetId: string) {
-  const asset = await requireUsableMapAsset(mapAssetId)
-  mapAssets.value = availableMapAssets([...mapAssets.value.filter(item => item.id !== asset.id), asset])
-  planningHandoffAsset.value = asset
-  planningHandoffRouteId.value = '__new__'
-  planningHandoffVisible.value = true
-}
-
 function clearPlanningHandoffQuery() {
   if (!pageRoute.query.mapAssetId) return
   const query = { ...pageRoute.query }
   delete query.mapAssetId
   void router.replace({ query })
-}
-
-async function applyPlanningHandoff() {
-  const asset = planningHandoffAsset.value
-  if (!asset || !planningHandoffRouteId.value || applyingPlanningHandoff.value) return
-  applyingPlanningHandoff.value = true
-  try {
-    if (planningHandoffRouteId.value === '__new__') {
-      const created = await createRoute()
-      if (!created) return
-    } else if (!(await selectRoute(planningHandoffRouteId.value))) {
-      return
-    }
-    await nextTick()
-    const applied = await applyMapAssetSelection(asset.id)
-    if (!applied && selectedMapAssetId.value !== asset.id) return
-    planningHandoffVisible.value = false
-    ElMessage.success('所选地图已加载，可以开始路线标注')
-  } finally {
-    applyingPlanningHandoff.value = false
-  }
 }
 
 async function requireUsableMapAsset(mapAssetId: string) {
@@ -859,68 +1148,25 @@ async function requireUsableMapAsset(mapAssetId: string) {
   return asset
 }
 
-async function applyMapAssetSelection(mapAssetId: string) {
-  if (!currentRoute.value) {
-    ElMessage.warning('请先选择或新建路线')
-    return false
-  }
-  if (mapAssetId === selectedMapAssetId.value) return true
-  mapSwitching.value = true
-  try {
-    const asset = await requireUsableMapAsset(mapAssetId)
-    if (!(await confirmUnsavedMapSwitch())) return false
-    const annotationMode = await chooseAnnotationModeForMapSwitch()
-    if (!annotationMode) return false
-    if (annotationMode === 'clear') editorRef.value?.clearRouteAnnotations()
+type SwitchChoice = 'save' | 'discard' | 'cancel'
+const switchPrompt = ref(false)
+let finishSwitch: ((choice: SwitchChoice) => void) | undefined
 
-    mapAssets.value = availableMapAssets([...mapAssets.value.filter(item => item.id !== asset.id), asset])
-    pendingMapFiles.value = null
-    selectedMapAssetId.value = asset.id
-    draftValidation.value = null
-    hasUnsavedChanges.value = true
-    draftSaveState.value = 'unsaved'
-    ElMessage.info(`正在加载地图 ${asset.yamlName}`)
-    return true
-  } catch (error) {
-    ElMessage.error(errorMessage(error, '地图加载前校验失败'))
-    return false
-  } finally {
-    mapSwitching.value = false
-  }
+function resolveSwitch(choice: SwitchChoice) {
+  finishSwitch?.(choice)
+  finishSwitch = undefined
+  switchPrompt.value = false
 }
 
 async function confirmUnsavedMapSwitch() {
   if (!hasUnsavedChanges.value) return true
-  try {
-    await ElMessageBox.confirm(
-      '当前路线存在未保存修改。切换地图会继续修改本地草稿，请确认是否继续。',
-      '未保存的路线',
-      { type: 'warning', confirmButtonText: '继续切换', cancelButtonText: '暂不切换' },
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function chooseAnnotationModeForMapSwitch(): Promise<'clear' | 'keep' | null> {
-  if (!editorRef.value?.hasRouteAnnotations()) return 'clear'
-  try {
-    await ElMessageBox.confirm(
-      '现有起点、巡检点和禁行区坐标基于旧地图。清空后更安全；如确认两张地图坐标系完全一致，也可以保留。',
-      '处理已有地图标注',
-      {
-        type: 'warning',
-        distinguishCancelAndClose: true,
-        closeOnClickModal: false,
-        confirmButtonText: '清空并切换',
-        cancelButtonText: '保留坐标',
-      },
-    )
-    return 'clear'
-  } catch (action) {
-    return action === 'cancel' ? 'keep' : null
-  }
+  const choice = await new Promise<SwitchChoice>(resolve => {
+    finishSwitch = resolve
+    switchPrompt.value = true
+  })
+  if (choice !== 'save') return choice === 'discard'
+  await saveDraft()
+  return !hasUnsavedChanges.value && draftSaveState.value === 'saved'
 }
 
 async function validateDraft() {
@@ -963,10 +1209,10 @@ async function deleteRoute({ id, name }: Route) {
       return
     }
     const result = await routeStore.removeRoute(id)
-    if (selectedRouteId.value === id) {
-      selectedRouteId.value = routes.value[0]?.id ?? ''
-      await loadDraft(selectedRouteId.value)
-    }
+    mapRouteCount.value = Math.max(0, mapRouteCount.value - 1)
+    const deletingSelected = selectedRouteId.value === id
+    if (deletingSelected) await loadDraft('')
+    if (await loadRoutePage(routePage.value) && deletingSelected) await loadDraft(routes.value[0]?.id ?? '')
     ElMessage.success(result.archived ? '路线已归档，历史任务和发布记录已保留' : '路线已删除')
   } catch (error) {
     ElMessage.error(errorMessage(error, '路线删除失败'))
@@ -995,6 +1241,7 @@ async function createRevision() {
     const revision = await resourcesApi.createRouteRevision(routeId)
     rememberRevision(revision)
     if (selectedRouteId.value !== routeId) return
+    void loadRoutePage(routePage.value)
     if (!revisions.value.some(item => item.id === revision.id)) revisions.value.unshift(revision)
     selectedRevisionId.value = revision.id
     ElMessage.success(`路线已发布为 r${revision.revisionNo}，可在下方查看或发起部署`)
@@ -1007,6 +1254,10 @@ async function createRevision() {
     creatingRevision.value = false
   }
 }
+
+watch([selectedRouteId, () => robotNavigation.value?.keepout?.deploymentId], ([routeId, deploymentId]) => {
+  if (routeId && deploymentId) void loadDeploymentData(routeId, true)
+})
 
 async function loadDeploymentData(routeId: string, force = false) {
   if (!routeId || (deploymentLoadedRouteId === routeId && !force) || (!force && deploymentLoadingRouteId === routeId)) return
@@ -1169,15 +1420,22 @@ function stopDeploymentPolling() {
 
 onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
+  routePageActive.value = true
   startDeploymentPolling()
   void initializeRoutePlan()
 })
-onActivated(startDeploymentPolling)
+onActivated(() => {
+  routePageActive.value = true
+  startDeploymentPolling()
+})
 onDeactivated(() => {
   stopDeploymentPolling()
-  liveOverlayEnabled.value = false
+  routePageActive.value = false
 })
 onUnmounted(() => {
+  window.clearTimeout(searchTimer)
+  resolveSwitch('cancel')
+  routePageActive.value = false
   window.removeEventListener('beforeunload', onBeforeUnload)
   stopDeploymentPolling()
 })
@@ -1185,108 +1443,36 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 </script>
 
 <style scoped>
-.route-live-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.route-live-controls span { color: var(--el-text-color-regular); font-size: 12px; }
-
-
-.planning-handoff {
-  display: grid;
-  gap: 16px;
+.route-calibration-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.route-calibration-controls span { color: var(--el-text-color-regular); font-size: 12px; }
+.point-test { display: grid; gap: 8px; border-top: 1px solid var(--el-border-color-lighter); padding-top: 12px; }
+.point-test-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.point-test-controls :deep(.el-button) { margin: 0; padding-inline: 4px; }
+.route-calibration-controls :deep(.el-button + .el-button) { margin-left: 0; }
+.path-summary {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 10px;
+  box-sizing: border-box;
+  max-width: calc(100% - 112px);
+  padding: 6px 12px;
+  border: 1px solid #d8d1f6;
+  border-radius: 8px;
+  background: #faf9ff;
+  box-shadow: 0 2px 6px #22375214;
+  color: #5635b1;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+.path-summary small { display: block; margin-top: 3px; font-size: 12px; color: #53637d; }
+.zone-issue { color: #a64908; }
+.point-test p, .point-test-findings { margin: 0; font-size: 12px; line-height: 1.5; }
+.point-test-hint { color: var(--el-text-color-regular); }
+.point-test-image { width: 100%; max-height: 155px; border-radius: 6px; cursor: zoom-in; }
+.point-test a { color: var(--el-color-primary); font-size: 12px; }
 
-.planning-handoff-map {
-  min-width: 0;
-  padding: 14px;
-  display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  border: 1px solid #cfe0d9;
-  border-left: 4px solid #0b9a61;
-  border-radius: 6px;
-  background: #f5faf8;
-}
-
-.planning-handoff-map > span {
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
-  border-radius: 6px;
-  background: #173f4a;
-  color: #fff;
-  font-size: 21px;
-}
-
-.planning-handoff-map small,
-.planning-handoff-map strong,
-.planning-handoff-map p,
-.route-option-copy strong,
-.route-option-copy small {
-  display: block;
-}
-
-.planning-handoff-map small {
-  color: #6e817b;
-  font-size: 11px;
-}
-
-.planning-handoff-map strong {
-  margin-top: 2px;
-  overflow: hidden;
-  color: #163942;
-  font-size: 15px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.planning-handoff-map p {
-  margin: 3px 0 0;
-  color: #687d78;
-  font-size: 11px;
-}
-
-.planning-handoff-intro {
-  margin: 0;
-  color: #65758a;
-  font-size: 13px;
-}
-
-.planning-route-options {
-  max-height: 310px;
-  display: grid;
-  gap: 8px;
-  overflow-y: auto;
-}
-
-.planning-route-options :deep(.el-radio.is-bordered) {
-  width: 100%;
-  height: auto;
-  min-height: 58px;
-  margin: 0;
-  padding: 10px 14px;
-  align-items: center;
-  border-radius: 6px;
-}
-
-.planning-route-options :deep(.el-radio__label) {
-  min-width: 0;
-  flex: 1;
-}
-
-.route-option-copy strong {
-  overflow: hidden;
-  color: #263b54;
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.route-option-copy small {
-  margin-top: 3px;
-  color: #8290a2;
-  font-size: 11px;
-}
 
 .workspace-card :deep(.el-card__body) {
   padding: 0;
@@ -1822,7 +2008,7 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 
 .route-context {
   display: grid;
-  grid-template-columns: minmax(240px, 1.1fr) minmax(500px, 2.2fr) auto;
+  grid-template-columns: minmax(240px, 1.1fr) minmax(240px, 1.6fr) auto;
   align-items: stretch;
   min-height: 94px;
   margin-bottom: 8px;
@@ -1879,7 +2065,7 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 
 .context-facts {
   display: grid;
-  grid-template-columns: minmax(240px, 1.4fr) minmax(125px, .75fr) minmax(110px, .65fr);
+  grid-template-columns: repeat(2, minmax(120px, 1fr));
   min-width: 0;
   margin: 0;
 }
@@ -1907,18 +2093,6 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
   color: var(--route-muted);
   font-size: 10px;
   white-space: nowrap;
-}
-
-.context-map :deep(.el-select) {
-  width: 100%;
-}
-
-.context-map :deep(.el-select__wrapper) {
-  min-height: 28px;
-  padding-left: 0;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
 }
 
 .map-asset-option {
@@ -2139,10 +2313,28 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 .nav-select { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 8px; align-self: stretch; align-content: start; padding: 11px 0 11px 10px; text-align: left; }
 .nav-more { display: grid; place-items: center; margin: 7px 5px 0 0; width: 28px; height: 28px; border-radius: 4px; color: #647894; }
 .nav-more:hover { background: #dae7f7; }
-.nav-footer { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--route-border); }
-.nav-footer :deep(.el-button) { width: 100%; margin: 0; border-radius: 6px; }
-.nav-footer-secondary { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.nav-footer-secondary :deep(.el-button) { min-width: 0; padding-inline: 7px; font-size: 12px; }
+.nav-map {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  margin-bottom: 2px;
+  border: 1px solid var(--route-border);
+  border-radius: 8px;
+  background: #f0f5fc;
+}
+.nav-map label { color: var(--route-text); font-size: 12px; font-weight: 600; }
+.nav-map-controls { display: flex; align-items: stretch; gap: 6px; }
+.nav-map-controls :deep(.el-select) { flex: 1; min-width: 0; }
+.nav-map-controls :deep(.el-button) { height: 36px; padding-inline: 8px; }
+.nav-map-status { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.nav-map-status p { margin: 0; color: #485d77; font-size: 12px; line-height: 1.5; }
+.nav-map-status :deep(.el-button) { flex: none; }
+.nav-map :deep(.el-select__wrapper) { min-height: 36px; }
+.nav-actions { display: grid; gap: 6px; }
+.nav-actions :deep(.el-button) { width: 100%; min-width: 0; margin: 0; border-radius: 7px; }
+.nav-actions :deep(.el-button--primary) { height: 36px; }
+.nav-secondary-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.nav-secondary-actions :deep(.el-button) { padding-inline: 6px; font-size: 12px; }
 
 .route-main {
   padding: 0;
@@ -2168,7 +2360,7 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 
 @media (max-width: 1280px) {
   .route-context {
-    grid-template-columns: minmax(210px, .9fr) minmax(420px, 1.8fr);
+    grid-template-columns: minmax(210px, .9fr) minmax(240px, 1.4fr);
   }
 
   .context-actions {
@@ -2182,11 +2374,11 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
 }
 
 @media (max-width: 960px) {
+  .nav-map-controls { flex-direction: column; align-items: stretch; }
   .route-context { grid-template-columns: 1fr; }
   .context-identity { border-right: 0; border-bottom: 1px solid var(--route-border); }
   .context-facts { grid-template-columns: 1fr 1fr; }
   .context-facts > div { border-bottom: 1px solid var(--route-border); }
-  .context-map { grid-column: 1 / -1; }
   .context-actions { grid-column: auto; justify-content: flex-start; flex-wrap: wrap; padding-block: 8px; }
   .route-steps { overflow-x: auto; justify-content: start; }
   .route-steps > i { min-width: 28px; }

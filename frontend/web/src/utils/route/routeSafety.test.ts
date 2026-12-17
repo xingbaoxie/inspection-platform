@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createDefaultMapState } from '@/utils/rosMap'
-import { calculateRouteSafety, classifyFootprint, validateAnnotationExport } from './routeSafety'
+import { calculateRouteSafety, classifyFootprint, transformFootprint, validateAnnotationExport } from './routeSafety'
 
 function freeMap() {
   return {
@@ -17,6 +17,16 @@ function freeMap() {
 }
 
 describe('routeSafety', () => {
+  it('幻尔前轮加边后超出旧的 19 cm 全局圆，旋转后仍在 22 cm 内', () => {
+    const body = transformFootprint({ x: 0, y: 0, yaw: Math.PI / 2 }, true, true)
+    const radius = Math.max(...body.map(({ x, y }) => Math.hypot(x, y)))
+    expect(body).toHaveLength(4)
+    expect(body[0].x).toBeCloseTo(-0.13, 5)
+    expect(body[0].y).toBeCloseTo(0.165, 5)
+    expect(radius).toBeGreaterThan(0.19)
+    expect(radius).toBeLessThan(0.22)
+  })
+
   it('识别空闲、占用与禁行区的车体轮廓状态', () => {
     const map = freeMap()
     expect(classifyFootprint(map, [], { x: 5, y: 5, yaw: 0 })).toBe('free')

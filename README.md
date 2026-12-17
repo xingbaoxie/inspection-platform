@@ -4,6 +4,28 @@
 
 ## 本地启动
 
+### Mac 实车联调
+
+在已经配置的管理端 Mac 上，从本仓库根目录运行。需要 Python 3、JDK 17、Maven 3.9+ 和已安装依赖的 Web 工程。
+
+```bash
+npm run start:local                 # 启动 Bridge、后端、Web 和当前局域网入口
+npm run status:local                # 检查服务和最后一次小车心跳
+npm run start:local -- --bridge-only  # 单独启动 Bridge 和局域网入口
+```
+
+[启动脚本](scripts/local-platform.py) 会复用已运行的服务。Web 地址为 [本机管理端](http://127.0.0.1:15175/)，后端使用 18083，Bridge 使用本机 18081。局域网 HTTP 入口使用 18084，只允许配置中的小车 IP 访问 `/robot-api/`。Wi-Fi 切换后重新运行启动命令，核对当前网卡地址和车端心跳目标。启动命令不会启动小车导航。
+
+运行目录默认为 `~/Library/Application Support/ROSOrin/management`，可用 `INSPECTION_HOME` 指定其他持久目录。不要把现场配置提交到 Git。
+
+- `config/backend.json` 保存 Spring 环境变量，包括持久化数据库、设备配置和 Bridge 双向访问令牌。可用 `MAVEN_HOME` 指定 Maven 安装位置。
+- `config/device.json` 将设备 ID 映射到原设备令牌。`config/bridge.json` 保存上传开关及只读设备列表。三个 JSON 文件仅允许当前用户读写，权限为 600。
+- `config/bridge-*.conf` 为现场 Apache 入口配置，每份绑定一个本地 IPv4 地址并限制允许访问的设备。只加载当前可用的网卡配置。
+- `bridge/venv` 为 Python 虚拟环境。重建时用 Python 3.12 建立虚拟环境，按 `config/bridge-versions.txt` 安装依赖。开发依赖范围见 [requirements.txt](integration/robot-bridge/requirements.txt)。
+- 备份时使用 SQLite 在线备份或停服复制 `bridge/bridge.db`，同时保留 `bridge/storage/deployments`。启动脚本拒绝在缺库时创建空库。日志在 `log/`，启动记录在 `run/`。
+
+### 本地演示
+
 需要 JDK 17、Maven 3.9+、Node.js 和 npm。先启动后端，再启动 Web。
 
 ```bash
@@ -23,10 +45,10 @@ npm run dev
 
 ### 数据库与账号
 
-- **内存 H2** 用于演示和自动化测试。重启会重新初始化。演示账号为 `admin`、`dispatcher`、`viewer`，具体配置见 [SeedDataInitializer](backend/src/main/java/com/powerinspection/data/SeedDataInitializer.java)。
+- **内存 H2** 用于演示和自动化测试。重启会重新初始化。演示账号 `admin`、`dispatcher`、`viewer` 的默认密码均为 `Aa123456`。
 - **文件型 H2** 适合保留本地数据。设置 `SPRING_DATASOURCE_URL=jdbc:h2:file:./data/inspection;MODE=MySQL;DATABASE_TO_LOWER=TRUE`，驱动 `org.h2.Driver`，用户名 `sa`，开发库密码可为空。
 - **MySQL** 使用预先创建的数据库，复制 [application.example.yml](backend/src/main/resources/application.example.yml) 为本地 `application.yml`，设置 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 和 `JWT_SECRET`，运行 `mvn spring-boot:run`。
-- 正式空库通过 `APP_BOOTSTRAP_ADMIN_USERNAME` 和 `APP_BOOTSTRAP_ADMIN_PASSWORD` 初始化首个管理员。其他账号由管理员创建。演示账号只在测试 profile 或显式启用 `APP_DEMO_ACCOUNTS_ENABLED=true` 时创建。
+- 正式空库通过 `APP_BOOTSTRAP_ADMIN_USERNAME` 和 `APP_BOOTSTRAP_ADMIN_PASSWORD` 初始化首个管理员。其他账号由管理员创建。测试 profile 或显式启用 `APP_DEMO_ACCOUNTS_ENABLED=true` 时，后端启动会创建缺失的演示账号，并更新仍使用旧默认密码的预置账号。自定义密码会保留。
 - H2 和 MySQL 共用 [Flyway 迁移](backend/src/main/resources/db/migration/)。V39 增加图片圈次和点序，V40 增加角色、菜单、权限和审计，并按原角色迁移账号。升级步骤见下方「服务器部署与回滚」。
 
 ## 巡检操作
@@ -60,10 +82,12 @@ npm run dev
 
 ### 配置与发布
 
-1. 管理端环境变量见 [backend.env.example](deploy/backend.env.example)，实际配置放在 `/etc/power-inspection/backend.env`。Bridge 配置见 [.env.example](integration/robot-bridge/.env.example)，实际配置放在 `/etc/robot-bridge/robot-bridge.env`。配置文件使用服务账户可读的最小权限，真实凭据仅存放在现场。
-2. 后端 jar 和 Web 的 `dist/` 放进对应的版本目录，通过 `/opt/power-inspection/current` 切换发布版本。Bridge 使用 [发布脚本](integration/robot-bridge/deploy/install.sh.example) 安装到 `/opt/robot-bridge/releases/`，通过 `/opt/robot-bridge/current` 选择版本。
-3. 生产使用 [后端 systemd 单元](deploy/systemd/power-inspection-backend.service)、[Bridge systemd 单元](integration/robot-bridge/deploy/robot-bridge.service) 和 [Nginx 示例](deploy/nginx/inspection.conf.example)。替换示例域名及证书位置，安装或更新单元后运行 `systemctl daemon-reload`。Nginx 配置检查通过后再重载。
-4. Web、API 和 STOMP 走 HTTPS 443。车端设备 API 使用示例中的 HTTPS 8000 和 `/robot-api/`。Spring 通过 `ROBOT_BRIDGE_BASE_URL=http://127.0.0.1:8001` 访问 Bridge 管理面；8080 和 8001 保持回环监听。公网访问 `/bridge/v1/health` 应返回 404。私有 CA 通过车端 `YLHB_CLOUD_CA_FILE` 配置。
+管理端沿用现场部署流程。以下路径、端口和服务名仅供参考。
+
+1. 管理端环境变量由现场部署流程提供。Bridge 配置见 [.env.example](integration/robot-bridge/.env.example)，实际配置放在 `/etc/robot-bridge/robot-bridge.env`。配置文件使用服务账户可读的最小权限，真实凭据仅存放在现场。
+2. 后端 jar 和 Web 的 `dist/` 放进对应的版本目录，通过 `/opt/power-inspection/current` 切换发布版本。Bridge 按现场部署流程发布。
+3. 使用 systemd 时，安装或更新单元后运行 `systemctl daemon-reload`。Nginx 配置检查通过后再重载。
+4. Web、API 和 STOMP 走 HTTPS 443。车端设备 API 使用 HTTPS 8000 和 `/robot-api/`。Spring 通过 `ROBOT_BRIDGE_BASE_URL=http://127.0.0.1:8001` 访问 Bridge 管理面；8080 和 8001 保持回环监听。公网访问 `/bridge/v1/health` 应返回 404。私有 CA 通过车端 `YLHB_CLOUD_CA_FILE` 配置。
 5. Bridge 的 `BRIDGE_API_TOKEN` 与 Spring 的 `ROBOT_BRIDGE_ADMIN_TOKEN` 配对，Bridge 的 `PLATFORM_BEARER_TOKEN` 与 Spring 的 `ROBOT_BRIDGE_PLATFORM_TOKEN` 配对。设备 API 使用 `ROBOT_AUTH_TOKENS_JSON` 配置的设备令牌。
 
 ### 备份、健康检查与回滚

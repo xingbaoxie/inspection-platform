@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, triggerRef, watch, type Ref } from 'vue'
-import type { RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
+import type { RobotCalibration, RobotPose, RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import type { EditableKeepoutZone, EditorMode, MapAssetIdentity, RouteExecutorDocument, RosMapState } from '@/types/routeExecutor'
 import {
   createDefaultMapState,
@@ -39,6 +39,8 @@ type DragState =
   | { type: 'target'; id: string }
   | { type: 'zonePoint'; id: string; index: number }
   | { type: 'yaw'; hit: YawTarget; moved: boolean }
+  | { type: 'calibration-move'; dx: number; dy: number }
+  | { type: 'calibration-turn'; offset: number }
 
 export function calculateAspectFitView(
   containerWidth: number,
@@ -76,7 +78,11 @@ export function useRosMapRouteEditor(
     defaultRouteId?: string
     defaultRouteName?: string
     onChange?: (doc: RouteExecutorDocument) => void
+    navigating?: () => boolean
+    rosorinBase?: () => boolean
     liveOverlay?: () => RouteRobotOverlay | undefined
+    calibration?: () => RobotCalibration | undefined
+    onPreviewPose?: (pose: RobotPose) => void
   },
 ) {
   const map = reactive<RosMapState>(createDefaultMapState())
@@ -94,11 +100,14 @@ export function useRosMapRouteEditor(
   const sourceTemplate = shallowRef<RouteExecutorDocument | null>(null)
   const mapIdentity = shallowRef<MapAssetIdentity>({ yaml: '', image: '', resolution: 0, origin: [0, 0, 0], width: 0, height: 0, image_sha256: '' })
   const form = reactive<RouteFormState>(createDefaultRouteForm(options?.defaultRouteId, options?.defaultRouteName))
+  // (0, 0) 也可以是有效起点，不能用坐标值判断是否已标注。
+  const startPlaced = ref(false)
+  const startHint = computed(() => map.pixels && !startPlaced.value ? '请先在地图上设置路线起点' : '')
   const activeRouteIdSynced = ref(true)
   const cursorInfo = ref('map: -, -')
   const mapInfo = ref('等待加载地图')
-  const showFootprint = ref(true)
-  const showFootprintPadding = ref(true)
+  const showFootprint = ref(false)
+  const showFootprintPadding = ref(false)
 
   const mapBitmapCanvas = document.createElement('canvas')
   let mapBitmapCtx = mapBitmapCanvas.getContext('2d')
@@ -115,10 +124,12 @@ export function useRosMapRouteEditor(
     return points
   }
 
-  const annotationProblems = computed(() => validateAnnotationExport(map, mapIdentity.value.image_sha256, keepoutZones.value, currentRoutePoints()))
-  const routeSafety = computed(() => calculateRouteSafety(map, keepoutZones.value, currentRoutePoints()))
+  const rosorinBase = computed(() => options?.rosorinBase?.() ?? false)
+  const annotationProblems = computed(() => validateAnnotationExport(map, mapIdentity.value.image_sha256, keepoutZones.value, currentRoutePoints(), rosorinBase.value))
+  const routeSafety = computed(() => calculateRouteSafety(map, keepoutZones.value, currentRoutePoints(), rosorinBase.value))
 
   const targetStatus = computed(() => {
+    if (startHint.value) return { text: startHint.value, kind: 'normal' as const }
     if (annotationProblems.value.length) {
       return {
         text: `保存与导出已阻止：${annotationProblems.value.join('；')}`,
@@ -212,7 +223,7 @@ export function useRosMapRouteEditor(
     ctx.fillStyle = color
     ctx.lineWidth = 2
     ctx.beginPath()
-    ctx.moveTo(start.x, start.y)
+    ctx.moveTo(start.x + (tip.x - start.x) * 0.42, start.y + (tip.y - start.y) * 0.42)
     ctx.lineTo(tip.x, tip.y)
     ctx.stroke()
     ctx.beginPath()
@@ -229,7 +240,7 @@ export function useRosMapRouteEditor(
   }
 
   function drawFootprint(ctx: CanvasRenderingContext2D, pose: { x: number; y: number; yaw: number }, color: string, alpha = 0.16): MapClass {
-    const status = classifyFootprint(map, keepoutZones.value, pose)
+    const status = classifyFootprint(map, keepoutZones.value, pose, rosorinBase.value)
     const blocked = status === 'outside' || status === 'occupied' || status === 'keepout'
     const baseColor = blocked ? '#b42318' : status === 'unknown' ? '#b54708' : color
     const path = (points: Array<{ x: number; y: number }>) => {
@@ -245,15 +256,15 @@ export function useRosMapRouteEditor(
       ctx.closePath()
     }
     if (showFootprintPadding.value) {
-      path(transformFootprint(pose, true))
+      path(transformFootprint(pose, true, rosorinBase.value))
       ctx.fillStyle = colorWithAlpha(baseColor, alpha * 0.45)
       ctx.strokeStyle = colorWithAlpha(baseColor, 0.72)
       ctx.lineWidth = 1.2
       ctx.fill()
       ctx.stroke()
     }
-    if (showFootprint.value) {
-      path(transformFootprint(pose))
+    if (showFootprint.value || drag.value?.type === 'target' || drag.value?.type === 'start' || alpha === 0.1) {
+      path(transformFootprint(pose, false, rosorinBase.value))
       ctx.fillStyle = colorWithAlpha(baseColor, alpha)
       ctx.strokeStyle = baseColor
       ctx.lineWidth = 1.4
@@ -303,7 +314,45 @@ export function useRosMapRouteEditor(
 
     drawKeepoutZones(ctx)
 
-    if (targets.value.length > 0) {
+    const overlay = options?.liveOverlay?.()
+    const strokePath = (path: [number, number][], color: string) => {
+      ctx.save()
+      ctx.beginPath()
+      path.forEach(([x, y], i) => {
+        const pixel = mapToPixel(map, x, y)
+        const pt = mapPixelToScreen(pixel.x, pixel.y)
+        if (i === 0) ctx.moveTo(pt.x, pt.y)
+        else ctx.lineTo(pt.x, pt.y)
+      })
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = 5
+      ctx.strokeStyle = 'rgba(255,255,255,.8)'
+      ctx.stroke()
+      ctx.lineWidth = 3
+      ctx.strokeStyle = color
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    if (options?.navigating?.()) {
+      const run = overlay?.execution
+      if (!run) return
+      if (run.plan) strokePath(run.plan, '#2563eb')
+      const pixel = mapToPixel(map, ...run.target)
+      const target = mapPixelToScreen(pixel.x, pixel.y)
+      ctx.fillStyle = '#2563eb'
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(target.x, target.y, 8, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+      return
+    }
+
+    if (overlay?.preview) {
+      for (const segment of overlay.preview.segments) strokePath(segment, '#6946d1')
+    } else if (startPlaced.value && targets.value.length > 0) {
       ctx.strokeStyle = '#2563eb'
       ctx.lineWidth = 2
       ctx.setLineDash([7, 5])
@@ -321,48 +370,35 @@ export function useRosMapRouteEditor(
       ctx.setLineDash([])
     }
 
+    const activePoint = yawTarget.value
     for (const point of allPoints) {
+      if (point.kind === 'start' && !startPlaced.value) continue
       const pixel = mapToPixel(map, point.x, point.y)
       const screen = mapPixelToScreen(pixel.x, pixel.y)
       const isStart = point.kind === 'start'
-      const selectedForYaw =
-        yawTarget.value &&
-        yawTarget.value.kind === point.kind &&
-        (isStart || yawTarget.value.id === (point as RouteExecutorTarget & { kind: 'target' }).id)
-      const selectedTarget = !isStart && selectedTargetId.value === (point as RouteExecutorTarget & { order: number }).id
-      const footprintKind = drawFootprint(ctx, point, isStart ? '#0f766e' : '#2563eb')
+      const highlighted = activePoint.kind === point.kind && (isStart || activePoint.id === point.id)
+      const footprintKind = highlighted
+        ? drawFootprint(ctx, point, isStart ? '#0f766e' : '#2563eb')
+        : classifyFootprint(map, keepoutZones.value, point, rosorinBase.value)
       const blocked = footprintKind === 'outside' || footprintKind === 'occupied' || footprintKind === 'keepout'
       const unknown = footprintKind === 'unknown'
       const color = blocked ? '#b42318' : unknown ? '#b54708' : isStart ? '#0f766e' : '#2563eb'
-      const radius = isStart ? 8 : 7
-      if (selectedForYaw || selectedTarget) {
-        ctx.strokeStyle = selectedForYaw ? '#f59e0b' : '#0f766e'
-        ctx.lineWidth = 3
-        ctx.beginPath()
-        ctx.arc(screen.x, screen.y, radius + 5, 0, Math.PI * 2)
-        ctx.stroke()
-      }
-      ctx.fillStyle = color
+      const radius = (isStart ? 8 : 7) + (highlighted ? 2 : 0)
+      ctx.fillStyle = highlighted && !blocked && !unknown ? (isStart ? '#115e59' : '#1e40af') : color
       ctx.strokeStyle = '#ffffff'
       ctx.lineWidth = 2.5
       ctx.beginPath()
       ctx.arc(screen.x, screen.y, radius, 0, Math.PI * 2)
       ctx.fill()
       ctx.stroke()
-      drawArrowAtMapPixel(ctx, pixel.x, pixel.y, point.yaw || 0, color)
-      if (!isStart && 'order' in point) {
-        ctx.fillStyle = '#ffffff'
-        ctx.font = '700 10px Microsoft YaHei, sans-serif'
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(String(point.order), screen.x, screen.y)
-        ctx.textAlign = 'left'
-        ctx.textBaseline = 'alphabetic'
-      }
-      ctx.fillStyle = blocked ? '#b42318' : unknown ? '#b54708' : '#111827'
-      ctx.font = '12px Microsoft YaHei, sans-serif'
-      const label = isStart ? '起点' : `#${(point as { order: number; name: string }).order} ${point.name}`
-      ctx.fillText(label, screen.x + 10, screen.y - 8)
+      if (highlighted) drawArrowAtMapPixel(ctx, pixel.x, pixel.y, point.yaw - map.origin[2], color)
+      ctx.save()
+      ctx.fillStyle = '#ffffff'
+      ctx.font = '700 10px Microsoft YaHei, sans-serif'
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillText('order' in point ? String(point.order) : 'S', screen.x, screen.y)
+      ctx.restore()
     }
 
     if ((mode.value === 'start' || mode.value === 'target') && hoverPixel.value && !drag.value) {
@@ -403,25 +439,118 @@ export function useRosMapRouteEditor(
     }
   }
 
-  function drawLiveOverlay(ctx: CanvasRenderingContext2D, frame: RouteRobotOverlay) {
+  function drawScan(ctx: CanvasRenderingContext2D, frame: RouteRobotOverlay, preview?: RobotPose) {
+    // The live scan already uses map coordinates. Only the calibration preview moves it.
+    const delta = preview ? preview.yaw - frame.pose.yaw : 0
+    const cos = Math.cos(delta)
+    const sin = Math.sin(delta)
     ctx.save()
     ctx.fillStyle = '#c04b22'
-    for (const [x, y] of frame.scan) {
+    for (let [x, y] of frame.scan) {
+      if (preview) {
+        const dx = x - frame.pose.x
+        const dy = y - frame.pose.y
+        x = preview.x + dx * cos - dy * sin
+        y = preview.y + dx * sin + dy * cos
+      }
       const pixel = mapToPixel(map, x, y)
       const point = mapPixelToScreen(pixel.x, pixel.y)
-      ctx.fillRect(point.x - 1, point.y - 1, 2, 2)
+      ctx.fillRect(point.x - 1.5, point.y - 1.5, 3, 3)
     }
+    ctx.restore()
+  }
+
+  function drawRobotMarker(ctx: CanvasRenderingContext2D, color: string) {
+    ctx.strokeStyle = '#fff'
+    ctx.fillStyle = color
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(14, 0)
+    ctx.lineTo(-9, -9)
+    ctx.lineTo(-5, 0)
+    ctx.lineTo(-9, 9)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+  }
+
+  function drawLiveOverlay(ctx: CanvasRenderingContext2D, frame: RouteRobotOverlay) {
     const { x, y, yaw } = frame.pose
     const pixel = mapToPixel(map, x, y)
     const center = mapPixelToScreen(pixel.x, pixel.y)
-    ctx.strokeStyle = '#1768f2'
-    ctx.fillStyle = '#fff'
-    ctx.lineWidth = 2
+    ctx.save()
+    ctx.translate(center.x, center.y)
+    ctx.rotate(map.origin[2] - yaw)
+    drawRobotMarker(ctx, '#00796b')
+    ctx.restore()
+  }
+
+  const arrowDistance = 32
+  function calibrationHandles(pose: RobotPose) {
+    const pixel = mapToPixel(map, pose.x, pose.y)
+    const forwardPixel = mapToPixel(map, pose.x + Math.cos(pose.yaw), pose.y + Math.sin(pose.yaw))
+    const body = mapPixelToScreen(pixel.x, pixel.y)
+    const forward = mapPixelToScreen(forwardPixel.x, forwardPixel.y)
+    const angle = Math.atan2(forward.y - body.y, forward.x - body.x)
+    const arrow = { x: body.x + arrowDistance * Math.cos(angle), y: body.y + arrowDistance * Math.sin(angle) }
+    return { body, angle, arrow }
+  }
+
+  function calibrationHit(pose: RobotPose, pixel: { x: number; y: number }) {
+    const screen = mapPixelToScreen(pixel.x, pixel.y)
+    const { body, arrow } = calibrationHandles(pose)
+    // Keep the hit areas in screen pixels, independent of map zoom.
+    if (Math.hypot(screen.x - body.x, screen.y - body.y) <= 16) return 'calibration-move'
+    if (Math.hypot(screen.x - arrow.x, screen.y - arrow.y) <= 15) return 'calibration-turn'
+    return null
+  }
+
+  const activeHandle = computed(() => {
+    const pose = options?.calibration?.()?.pose
+    if (!pose || !map.width) return null
+    if (drag.value) return drag.value.type === 'pan' ? null : drag.value.type
+    return hoverPixel.value && calibrationHit(pose, hoverPixel.value)
+  })
+  const calibrationCursor = computed(() => {
+    const calibration = options?.calibration?.()
+    if (!calibration) return undefined
+    if (drag.value) return 'grabbing'
+    if (!calibration.pose) return 'crosshair'
+    return activeHandle.value === 'calibration-move' ? 'move' : 'grab'
+  })
+  watch(activeHandle, draw)
+
+  function drawCalibration(ctx: CanvasRenderingContext2D, pose: RobotPose, base?: RouteRobotOverlay) {
+    if (base) drawScan(ctx, base, pose)
+    const { body, angle } = calibrationHandles(pose)
+    const blue = '#2563eb'
+    ctx.save()
+    ctx.translate(body.x, body.y)
+    ctx.rotate(angle)
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    if (activeHandle.value) {
+      const turning = activeHandle.value === 'calibration-turn'
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.16)'
+      ctx.beginPath()
+      ctx.arc(turning ? arrowDistance : 0, 0, turning ? 12 : 16, 0, 2 * Math.PI)
+      ctx.fill()
+    }
+
+    // White keyline keeps the arrow visible across walls and scan points.
     ctx.beginPath()
-    ctx.arc(center.x, center.y, 10, 0, Math.PI * 2)
-    ctx.fill()
+    ctx.moveTo(14, 0)
+    ctx.lineTo(arrowDistance + 4, 0)
+    ctx.moveTo(arrowDistance - 2, -5)
+    ctx.lineTo(arrowDistance + 4, 0)
+    ctx.lineTo(arrowDistance - 2, 5)
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 5
     ctx.stroke()
-    drawArrowAtMapPixel(ctx, pixel.x, pixel.y, yaw - map.origin[2], '#1768f2')
+    ctx.strokeStyle = blue
+    ctx.lineWidth = 2.5
+    ctx.stroke()
+    drawRobotMarker(ctx, blue)
     ctx.restore()
   }
 
@@ -434,6 +563,7 @@ export function useRosMapRouteEditor(
     ctx.fillStyle = '#eef2f6'
     ctx.fillRect(0, 0, rect.width, rect.height)
 
+    const calibration = options?.calibration?.()
     if (mapBitmapCtx && map.width && map.height) {
       ctx.save()
       ctx.translate(view.offsetX, view.offsetY)
@@ -442,10 +572,13 @@ export function useRosMapRouteEditor(
       ctx.drawImage(mapBitmapCanvas, 0, 0)
       ctx.restore()
       const frame = options?.liveOverlay?.()
-      if (frame) drawLiveOverlay(ctx, frame)
+      if (!calibration) {
+        if (frame) drawScan(ctx, frame)
+        drawMapOverlays(ctx)
+        if (frame) drawLiveOverlay(ctx, frame)
+      }
     }
-
-    drawMapOverlays(ctx)
+    if (calibration?.pose && map.width) drawCalibration(ctx, calibration.pose, calibration.base)
     updateMapInfoText()
   }
 
@@ -529,7 +662,7 @@ export function useRosMapRouteEditor(
       }
     }
     const startP = mapToPixel(map, form.startX, form.startY)
-    if (Math.hypot(px - startP.x, py - startP.y) <= threshold) return { kind: 'start' }
+    if (startPlaced.value && Math.hypot(px - startP.x, py - startP.y) <= threshold) return { kind: 'start' }
     for (const target of targets.value) {
       const p = mapToPixel(map, target.x, target.y)
       if (Math.hypot(px - p.x, py - p.y) <= threshold) return { kind: 'target', id: target.id }
@@ -547,6 +680,7 @@ export function useRosMapRouteEditor(
     const pos = pixelToMap(map, px, py)
     form.startX = pos.x
     form.startY = pos.y
+    startPlaced.value = true
     emitChange()
     draw()
   }
@@ -705,26 +839,6 @@ export function useRosMapRouteEditor(
     draw()
   }
 
-  function clearRouteAnnotations() {
-    form.startName = '初始起点'
-    form.startX = 0
-    form.startY = 0
-    form.startYaw = 0
-    form.publishInitialPose = true
-    form.covX = 0.25
-    form.covY = 0.25
-    form.covYaw = 0.0685
-    targets.value = []
-    keepoutZones.value = []
-    activeZoneId.value = null
-    selectedTargetId.value = null
-    yawTarget.value = { kind: 'start', id: null }
-    nextTargetNo.value = 1
-    sourceTemplate.value = null
-    emitChange()
-    draw()
-  }
-
   function addTargetAtCenter() {
     const wrap = wrapRef.value
     if (!wrap) return
@@ -734,6 +848,7 @@ export function useRosMapRouteEditor(
     addTargetFromPixel(px, py)
   }
 
+  // Loading the base map must not mark the route as edited or invalidate its saved checks.
   function applyYamlText(text: string, fileName?: string) {
     const patch = parseYaml(text)
     const resolution = patch.resolution
@@ -762,7 +877,6 @@ export function useRosMapRouteEditor(
       rebuildMapBitmap(map, mapBitmapCanvas)
       scheduleMapFitToScreen()
     }
-    emitChange()
     draw()
   }
 
@@ -784,7 +898,6 @@ export function useRosMapRouteEditor(
     rebuildMapBitmap(map, mapBitmapCanvas)
     fitMapToScreen()
     scheduleMapFitToScreen()
-    emitChange()
   }
 
   function validateImportedMapIdentity(document: RouteExecutorDocument) {
@@ -806,13 +919,14 @@ export function useRosMapRouteEditor(
       && routeMap.origin.every((value, index) => value === map.origin[index])
       && /^[0-9a-f]{64}$/.test(currentHash)
       && routeMap.image_sha256 === currentHash
-    if (!sameMap) throw new Error('导入路线不属于当前地图。请加载其对应 YAML/PGM，或在当前地图重新标注起点、巡检点、路线和禁行区。')
+    if (!sameMap) throw new Error('导入路线不属于当前地图。请先选择该路线对应的地图资产。')
   }
 
-  function importRouteJson(input: unknown, emit = true) {
+  function importRouteJson(input: unknown, emit = true, placed?: boolean) {
     const doc = parseRouteDocument(input)
     validateImportedMapIdentity(doc)
     const loaded = loadRouteJson(doc, form)
+    startPlaced.value = placed ?? Boolean(doc.start_pose?.pose ?? doc.start_pose?.location)
     sourceTemplate.value = doc
     targets.value = loaded.targets
     keepoutZones.value = loaded.keepoutZones
@@ -834,12 +948,12 @@ export function useRosMapRouteEditor(
   }
 
   function validateForExport() {
+    if (startHint.value) return [startHint.value]
     return annotationProblems.value
   }
 
   function setMapAssetIdentity(identity: MapAssetIdentity) {
     mapIdentity.value = identity
-    emitChange()
   }
 
   function emitChange() {
@@ -850,6 +964,7 @@ export function useRosMapRouteEditor(
 
   function onFormFieldChange(field: keyof RouteFormState, value: unknown) {
     ;(form as Record<string, unknown>)[field] = value
+    if (field === 'startX' || field === 'startY') startPlaced.value = true
     if (field === 'activeRouteId') activeRouteIdSynced.value = false
     if (field === 'routeId' && activeRouteIdSynced.value) {
       form.activeRouteId = String(value)
@@ -868,12 +983,6 @@ export function useRosMapRouteEditor(
     selectedTargetId.value = id
     yawTarget.value = { kind: 'target', id }
     draw()
-  }
-
-  function orientTarget(id: string) {
-    selectedTargetId.value = id
-    yawTarget.value = { kind: 'target', id }
-    setMode('yaw')
   }
 
   function updateTargetField(id: string, field: keyof RouteExecutorTarget, value: string | number | boolean) {
@@ -898,6 +1007,34 @@ export function useRosMapRouteEditor(
 
   function onMouseDown(event: MouseEvent) {
     const p = canvasToPixel(event.clientX, event.clientY)
+    const calibration = options?.calibration?.()
+    if (calibration) {
+      if (event.button !== 0 || !map.width) return
+      const point = pixelToMap(map, p.x, p.y)
+      const pose = calibration.pose
+      if (pose) {
+        const hit = calibrationHit(pose, p)
+        if (hit === 'calibration-move') {
+          drag.value = { type: 'calibration-move', dx: pose.x - point.x, dy: pose.y - point.y }
+          return
+        }
+        if (hit === 'calibration-turn') {
+          drag.value = { type: 'calibration-turn', offset: pose.yaw - Math.atan2(point.y - pose.y, point.x - pose.x) }
+          return
+        }
+      } else if (classifyMapCoordinate(map, point.x, point.y) === 'free') {
+        const heading = map.origin[2]
+        options?.onPreviewPose?.({ ...point, yaw: Math.atan2(Math.sin(heading), Math.cos(heading)) })
+        drag.value = { type: 'calibration-turn', offset: 0 }
+        return
+      }
+      drag.value = { type: 'pan', startX: event.clientX, startY: event.clientY, ox: view.offsetX, oy: view.offsetY }
+      return
+    }
+    if (options?.navigating?.()) {
+      drag.value = { type: 'pan', startX: event.clientX, startY: event.clientY, ox: view.offsetX, oy: view.offsetY }
+      return
+    }
     const hit = getPointHit(p.x, p.y)
     if (event.button === 2) {
       if (hit?.kind === 'zonePoint') return
@@ -959,11 +1096,12 @@ export function useRosMapRouteEditor(
     if (map.width) {
       const pos = pixelToMap(map, p.x, p.y)
       const kind = mode.value === 'start' || mode.value === 'target'
-        ? classifyFootprint(map, keepoutZones.value, { x: pos.x, y: pos.y, yaw: mode.value === 'start' ? form.startYaw : 0 })
+        ? classifyFootprint(map, keepoutZones.value, { x: pos.x, y: pos.y, yaw: mode.value === 'start' ? form.startYaw : 0 }, rosorinBase.value)
         : classifyMapCoordinate(map, pos.x, pos.y)
       cursorInfo.value = `map: x=${pos.x}, y=${pos.y} | ${describeMapClass(kind)}`
     }
-    if (mode.value === 'yaw' || mode.value === 'start' || mode.value === 'target') {
+    const calibration = options?.calibration?.()
+    if (!calibration && (mode.value === 'yaw' || mode.value === 'start' || mode.value === 'target')) {
       yawPreview.value = p
       draw()
     }
@@ -972,6 +1110,18 @@ export function useRosMapRouteEditor(
       view.offsetX = drag.value.ox + event.clientX - drag.value.startX
       view.offsetY = drag.value.oy + event.clientY - drag.value.startY
       draw()
+    } else if (drag.value.type === 'calibration-move' || drag.value.type === 'calibration-turn') {
+      const pose = calibration?.pose
+      if (!pose) return
+      const point = pixelToMap(map, p.x, p.y)
+      if (drag.value.type === 'calibration-move') {
+        const x = point.x + drag.value.dx
+        const y = point.y + drag.value.dy
+        if (classifyMapCoordinate(map, x, y) === 'free') options?.onPreviewPose?.({ x, y, yaw: pose.yaw })
+      } else if (Math.hypot(point.x - pose.x, point.y - pose.y) / map.resolution * viewUiScale() >= 6) {
+        const yaw = Math.atan2(point.y - pose.y, point.x - pose.x) + drag.value.offset
+        options?.onPreviewPose?.({ ...pose, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)) })
+      }
     } else if (drag.value.type === 'start') {
       setStartFromPixel(p.x, p.y)
     } else if (drag.value.type === 'target') {
@@ -1037,33 +1187,6 @@ export function useRosMapRouteEditor(
     draw()
   }
 
-  async function handleDroppedFiles(files: FileList | File[]) {
-    const selected = Array.from(files)
-    const yamlFiles = selected.filter((file) => /\.ya?ml$/i.test(file.name))
-    const pgmFiles = selected.filter((file) => /\.pgm$/i.test(file.name))
-    if (yamlFiles.length > 1) throw new Error('一次只能导入一个 YAML 地图配置。')
-    if (yamlFiles[0]) applyYamlText(await yamlFiles[0].text(), yamlFiles[0].name)
-
-    if (pgmFiles.length) {
-      const expectedName = rosMapImageFileName(map.image).toLowerCase()
-      const matches = map.yamlName
-        ? pgmFiles.filter((file) => rosMapImageFileName(file.name).toLowerCase() === expectedName)
-        : pgmFiles
-      if (matches.length !== 1) {
-        throw new Error(
-          map.yamlName
-            ? `请选择 YAML 中 image 指向的 ${map.image}。`
-            : '一次只能导入一个 PGM 地图图像。',
-        )
-      }
-      applyPgmBuffer(await matches[0].arrayBuffer(), matches[0].name)
-    }
-
-    for (const file of selected.filter((item) => /\.json$/i.test(item.name))) {
-      importRouteJson(JSON.parse(await file.text()))
-    }
-  }
-
   watch(
     () => options?.initialJson?.(),
     (doc) => {
@@ -1072,8 +1195,22 @@ export function useRosMapRouteEditor(
     { immediate: true },
   )
 
-  watch([showFootprint, showFootprintPadding], draw)
+  watch([rosorinBase, showFootprint, showFootprintPadding], draw)
+  watch(() => !!options?.navigating?.(), () => {
+    drag.value = null
+    yawPreview.value = null
+    hoverPixel.value = null
+    draw()
+  })
   if (options?.liveOverlay) watch(options.liveOverlay, draw)
+  if (options?.calibration) {
+    watch(options.calibration, draw)
+    watch(() => !!options.calibration?.(), () => {
+      drag.value = null
+      yawPreview.value = null
+      draw()
+    })
+  }
 
   function onViewportResize() {
     if (map.width && map.height) fitMapToScreen()
@@ -1108,9 +1245,12 @@ export function useRosMapRouteEditor(
     activeZoneId,
     selectedTargetId,
     cursorInfo,
+    calibrationCursor,
     mapInfo,
     jsonPreview,
     isLegacyDraft,
+    startPlaced,
+    startHint,
     targetStatus,
     zoneStatus,
     showFootprint,
@@ -1128,12 +1268,10 @@ export function useRosMapRouteEditor(
     setMapAssetIdentity,
     onFormFieldChange,
     selectTarget,
-    orientTarget,
     updateTargetField,
     moveTarget,
     deleteTarget,
     clearTargets,
-    clearRouteAnnotations,
     addTargetAtCenter,
     addKeepoutZone,
     selectZone,
@@ -1142,7 +1280,6 @@ export function useRosMapRouteEditor(
     clearZonePoints,
     updateZoneField,
     updateZonePoint,
-    handleDroppedFiles,
     onMouseDown,
     onMouseLeave,
     onWheel,

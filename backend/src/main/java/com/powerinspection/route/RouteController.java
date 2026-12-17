@@ -78,14 +78,15 @@ public class RouteController extends CrudSupport {
   }
 
   @GetMapping("/summary")
-  public ApiResponse<PageResult<Map<String, Object>>> routeSummaries(ListQuery query) {
+  public ApiResponse<PageResult<Map<String, Object>>> routeSummaries(ListQuery query,
+      @RequestParam(required = false) String mapId, @RequestParam(required = false) Boolean published) {
     permissionService.require(currentUser.get(), Permission.TASK_VIEW);
     String status = text(query.getStatus());
     if (status == null) status = "ACTIVE";
     int page = Math.max(0, query.getPage());
     int size = Math.min(Math.max(query.getSize(), 1), 200);
     Page<RouteSummaryRow> result = routeRepository.findSummaries(
-      status, text(query.getUpdatedAfter()), text(query.getQ()),
+      status, text(query.getUpdatedAfter()), text(query.getQ()), text(mapId), published,
       PageRequest.of(page, size, routeSummarySort(query))
     );
     Set<String> publishedRouteIds = result.isEmpty()
@@ -140,15 +141,10 @@ public class RouteController extends CrudSupport {
     body.remove("status");
     Object mapId = body.containsKey("mapId") ? body.get("mapId") : current.get("mapId");
     validateMapAsset(mapId);
-    String previousMapId = text(current.get("mapId"));
     body.put("id", id);
     RouteExecutorSupport.normalizeRoute(body);
     current.putAll(body);
     Map<String, Object> updated = RouteExecutorSupport.attachRosAlias(dataStore.upsert(DataCategory.ROUTE, current));
-    String updatedMapId = text(updated.get("mapId"));
-    if (previousMapId != null && !previousMapId.equals(updatedMapId)) {
-      mapAssetService.deleteIfUnreferenced(previousMapId);
-    }
     return updated;
   }
 
@@ -158,7 +154,6 @@ public class RouteController extends CrudSupport {
     permissionService.require(currentUser.get(), Permission.ROUTE_EDIT);
     ensureNoActiveTaskForRoute(id);
     Map<String, Object> route = dataStore.get(DataCategory.ROUTE, id);
-    String mapId = text(route.get("mapId"));
     List<Map<String, Object>> tasks = dataStore.list(DataCategory.TASK).stream()
       .filter(task -> id.equals(text(task.get("routeId"))))
       .toList();
@@ -168,10 +163,8 @@ public class RouteController extends CrudSupport {
       dataStore.upsert(DataCategory.ROUTE, route);
       return ApiResponse.ok(new RouteDeletionResult(id, true));
     }
-    String draftMapId = routeRevisionService.deleteDraft(id);
+    routeRevisionService.deleteDraft(id);
     delete(DataCategory.ROUTE, id);
-    mapAssetService.deleteIfUnreferenced(mapId);
-    if (draftMapId != null && !draftMapId.equals(mapId)) mapAssetService.deleteIfUnreferenced(draftMapId);
     return ApiResponse.ok(new RouteDeletionResult(id, false));
   }
 

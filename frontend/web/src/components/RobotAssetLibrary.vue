@@ -3,7 +3,10 @@
     <section class="filter-bar">
       <label><span>来源机器人</span><el-select v-model="robotFilter" clearable placeholder="全部机器人"><el-option v-for="robot in robotOptions" :key="robot.id" :label="robot.name" :value="robot.id" /></el-select></label>
       <label><span>资产类型</span><el-segmented v-model="typeFilter" :options="typeOptions" /></label>
-      <el-button :loading="loading" @click="refresh">刷新</el-button>
+      <div class="asset-toolbar-actions">
+        <el-button :loading="loading" @click="refresh">刷新</el-button>
+        <el-button v-if="can('route:edit')" type="primary" @click="openMapImport"><el-icon><Upload /></el-icon>导入地图</el-button>
+      </div>
     </section>
     <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError" class="load-alert" />
     <section v-loading="loading" class="asset-workbench">
@@ -85,6 +88,25 @@
         <el-empty v-else description="暂无资产信息" />
       </aside>
     </section>
+
+    <el-dialog v-model="mapImportVisible" title="导入二维地图" width="min(460px, calc(100% - 32px))" destroy-on-close :show-close="!uploadingMap" :close-on-click-modal="!uploadingMap" :close-on-press-escape="!uploadingMap">
+      <form id="asset-map-import" class="map-import-form" @submit.prevent="importMap">
+        <p>选择同一张地图的 YAML 配置和 PGM 图像。</p>
+        <label class="map-import-field">
+          <span>YAML 配置</span>
+          <input type="file" accept=".yaml,.yml" :disabled="uploadingMap" @change="selectImportFile('yaml', $event)" />
+        </label>
+        <label class="map-import-field">
+          <span>PGM 图像</span>
+          <input type="file" accept=".pgm" :disabled="uploadingMap" @change="selectImportFile('pgm', $event)" />
+        </label>
+        <el-alert v-if="mapImportError" type="error" :title="mapImportError" :closable="false" show-icon />
+      </form>
+      <template #footer>
+        <el-button :disabled="uploadingMap" @click="mapImportVisible = false">取消</el-button>
+        <el-button type="primary" native-type="submit" form="asset-map-import" :disabled="!mapImportFiles.yaml || !mapImportFiles.pgm" :loading="uploadingMap">导入地图</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -115,6 +137,10 @@ const robotStore = useRobotStore(); const { can } = usePermission()
 const mapAssets = ref<MapAsset[]>([]); const sceneAssets = ref<SceneAsset[]>([])
 const typeFilter = ref<AssetTypeFilter>(route.query.type === 'scene' ? 'scene' : 'all'); const robotFilter = ref(''); const selectedKey = ref(''); const currentPage = ref(1); const pageSize = 10
 const loading = ref(false); const loadError = ref('')
+const mapImportVisible = ref(false)
+const uploadingMap = ref(false)
+const mapImportFiles = ref<{ yaml?: File; pgm?: File }>({})
+const mapImportError = ref('')
 const previewCanvasRef = ref<HTMLCanvasElement | null>(null); const mapPreviewLoading = ref(false); const mapPreviewReady = ref(false); const mapPreviewError = ref(''); const yamlText = ref(''); const yamlVisible = ref(false); const scenePreviewData = ref<PointCloudData | null>(null); const scenePreviewLoading = ref(false)
 const mapCanvasWrapRef = ref<HTMLElement | null>(null); const occupancyLayerVisible = ref(true); const boundaryLayerVisible = ref(true); const gridLayerVisible = ref(true); const isMapFullscreen = ref(false)
 const minimumMapZoom = 25; const maximumMapZoom = 200; const mapZoomStep = 25; const mapZoomOptions = [25, 50, 75, 100, 125, 150, 175, 200]; const mapZoom = ref(100)
@@ -174,6 +200,46 @@ function selectItem(item?: AssetItem) {
   clearPreviews()
   if (item.kind === 'map') void nextTick(() => loadMapPreview(item.asset))
 }
+
+function openMapImport() {
+  mapImportFiles.value = {}
+  mapImportError.value = ''
+  mapImportVisible.value = true
+}
+
+function selectImportFile(kind: 'yaml' | 'pgm', event: Event) {
+  mapImportFiles.value[kind] = (event.target as HTMLInputElement).files?.[0]
+  mapImportError.value = ''
+}
+
+async function importMap() {
+  const { yaml, pgm } = mapImportFiles.value
+  if (uploadingMap.value || !yaml || !pgm) return
+  uploadingMap.value = true
+  mapImportError.value = ''
+  const form = new FormData()
+  form.append('yaml', yaml)
+  form.append('pgm', pgm)
+  try {
+    const asset = await resourcesApi.uploadMapAsset(form)
+    mapAssets.value = [asset, ...mapAssets.value.filter(item => item.id !== asset.id)]
+    typeFilter.value = 'map'
+    robotFilter.value = ''
+    mapImportVisible.value = false
+    await nextTick()
+    const index = filteredItems.value.findIndex(item => item.key === `map:${asset.id}`)
+    if (index >= 0) {
+      currentPage.value = Math.floor(index / pageSize) + 1
+      selectItem(filteredItems.value[index])
+    }
+    ElMessage.success('地图已导入')
+  } catch (error) {
+    mapImportError.value = message(error, '地图导入失败')
+  } finally {
+    uploadingMap.value = false
+  }
+}
+
 function clearPreviews() { mapLoadVersion += 1; sceneLoadVersion += 1; mapPreviewReady.value = false; mapPreviewError.value = ''; yamlText.value = ''; yamlVisible.value = false; scenePreviewData.value = null; scenePreviewLoading.value = false; mapZoom.value = 100 }
 
 function fitMapToWindow() { mapZoom.value = 100 }
@@ -254,6 +320,13 @@ onMounted(() => { void refresh(); document.addEventListener('fullscreenchange', 
 onUnmounted(() => { document.removeEventListener('fullscreenchange', updateMapFullscreenState); unsubscribeMaps?.(); unsubscribeScenes?.(); clearPreviews() })
 </script>
 <style scoped>
+.asset-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.asset-toolbar-actions :deep(.el-button) { margin: 0; }
+.map-import-form { display: grid; gap: 12px; }
+.map-import-form p { margin: 0; color: var(--el-text-color-regular); }
+.map-import-field { display: grid; gap: 6px; color: var(--pi-text); font-weight: 600; }
+.map-import-field input { min-width: 0; padding: 5px; border: 1px solid var(--pi-border); border-radius: 8px; color: var(--el-text-color-regular); font: inherit; font-weight: 400; }
+.map-import-field input::file-selector-button { margin-inline-end: 8px; padding: 7px 10px; border: 0; border-radius: 5px; background: #edf4ff; color: var(--pi-text); cursor: pointer; }
 .asset-library{--ink:#102a56;--muted:#6f8099;--line:#e0e8f2;min-width:0}.pending{color:#ef920d}.approved{color:#0ca968}.rejected{color:#e5484d}
 .filter-bar{min-height:62px;margin-bottom:10px;padding:7px 14px;display:flex;align-items:center;gap:16px;border:1px solid var(--line);border-radius:8px;background:#fff}.filter-bar label{display:flex;align-items:center;gap:8px;color:#526986;font-size:12px;white-space:nowrap}.filter-bar .el-select{width:150px}.load-alert{margin-bottom:10px}.asset-workbench{min-height:650px;height:calc(100vh - 242px);display:grid;grid-template-columns:minmax(300px,21%) minmax(430px,1fr) minmax(340px,27%);overflow:hidden;border:1px solid var(--line);border-radius:8px;background:#fff;box-shadow:0 4px 16px rgb(34 68 112/7%)}.asset-queue,.asset-stage,.asset-inspector{min-width:0;min-height:0}.asset-queue{display:flex;flex-direction:column;border-right:1px solid var(--line)}.asset-queue>header,.stage-header{min-height:48px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}.asset-queue header strong{color:var(--ink);font-size:13px}.asset-queue header small{color:var(--muted)}.queue-list{flex:1;min-height:0;padding:7px;overflow:auto}.asset-row{width:100%;min-height:92px;margin-bottom:7px;padding:9px;display:grid;grid-template-columns:82px minmax(0,1fr);gap:10px;border:1px solid #e5ebf3;border-radius:7px;background:#fff;color:inherit;text-align:left;cursor:pointer;transition:150ms ease}.asset-row:hover{border-color:#a9c7ef;transform:translateY(-1px)}.asset-row.selected{border-color:#1780f5;box-shadow:0 0 0 1px #1780f5,0 5px 12px rgb(23 104 242/10%)}
 .asset-thumb{position:relative;display:grid;place-items:center;overflow:hidden;border-radius:5px;background:#4e7479;color:#fff;font-size:28px}.asset-thumb.scene{background:#101820}.asset-thumb:before{position:absolute;content:'';inset:0;background-image:linear-gradient(rgb(255 255 255/12%) 1px,transparent 1px),linear-gradient(90deg,rgb(255 255 255/12%) 1px,transparent 1px);background-size:12px 12px}.asset-thumb .el-icon{z-index:1}.asset-thumb small{position:absolute;z-index:1;right:4px;top:4px;padding:1px 4px;border-radius:3px;background:rgb(5 20 38/72%);font-size:9px}.asset-summary{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:5px}.summary-top{display:flex;align-items:center;justify-content:space-between;gap:6px}.summary-top em{font-size:11px;font-style:normal}.asset-summary>strong{overflow:hidden;color:#203856;font:700 12px ui-monospace,monospace;text-overflow:ellipsis;white-space:nowrap}.asset-summary>span:not(.summary-top){overflow:hidden;color:#6f8099;font-size:10px;text-overflow:ellipsis;white-space:nowrap}.asset-summary i{display:inline-block;height:9px;margin:0 6px;border-left:1px solid #ccd7e4}.asset-queue>footer{min-height:48px;padding:7px 9px;display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);color:var(--muted);font-size:11px}.asset-queue :deep(.el-pagination){margin:0}.asset-stage{display:flex;flex-direction:column;background:#eef3f7}.stage-header{flex:0 0 48px;background:#fff}.stage-header strong,.stage-header small{display:block}.stage-header strong{max-width:420px;overflow:hidden;color:#152f52;font:700 14px ui-monospace,monospace;text-overflow:ellipsis;white-space:nowrap}.stage-header small{margin-top:2px;color:#8796aa}.map-viewport,.scene-viewport{flex:1;min-height:0;display:flex;flex-direction:column}

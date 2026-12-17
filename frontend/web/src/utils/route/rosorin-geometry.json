@@ -1,0 +1,11 @@
+{
+  "model": "ROSOrin_Mecanum",
+  "measuredM": {"length": 0.28, "width": 0.22, "height": 0.18},
+  "offsetsMeasured": false,
+  "frame": "base_footprint",
+  "front": 0.15,
+  "rear": 0.14,
+  "left": 0.115,
+  "right": 0.115,
+  "padding": 0.015
+}

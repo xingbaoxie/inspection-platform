@@ -134,12 +134,6 @@ export function pixelToMap(map: RosMapState, px: number, py: number) {
   }
 }
 
-export function isMapCoordinateInside(map: RosMapState, x: number, y: number): boolean {
-  if (!map.width || !map.height) return true
-  const p = mapToPixel(map, x, y)
-  return p.x >= 0 && p.x < map.width && p.y >= 0 && p.y < map.height
-}
-
 export function createDefaultMapState(): RosMapState {
   return {
     width: 0,
@@ -174,24 +168,6 @@ export function rebuildMapBitmap(map: RosMapState, canvas: HTMLCanvasElement): I
   }
   ctx.putImageData(img, 0, 0)
   return img
-}
-
-export function encodeMapSnapshot(map: RosMapState): RouteMapSnapshot | undefined {
-  if (!map.pixels || !map.width || !map.height) return undefined
-  const chunkSize = 0x8000
-  const parts: string[] = []
-  for (let i = 0; i < map.pixels.length; i += chunkSize) {
-    const slice = map.pixels.subarray(i, i + chunkSize)
-    parts.push(String.fromCharCode(...slice))
-  }
-  return {
-    width: map.width,
-    height: map.height,
-    resolution: map.resolution,
-    origin: [...map.origin] as [number, number, number],
-    negate: map.negate,
-    pgm_base64: btoa(parts.join('')),
-  }
 }
 
 export function decodeMapSnapshot(snapshot: RouteMapSnapshot): Partial<RosMapState> {

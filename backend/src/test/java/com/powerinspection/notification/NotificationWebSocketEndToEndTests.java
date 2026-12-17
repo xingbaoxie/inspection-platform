@@ -48,7 +48,7 @@ class NotificationWebSocketEndToEndTests {
 
   @Test
   void notificationFlowsThroughDatabaseStompRestAndReadState() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     ArrayBlockingQueue<Map<?, ?>> messages = new ArrayBlockingQueue<>(1);
     stompClient = new WebSocketStompClient(new StandardWebSocketClient());
     stompClient.setMessageConverter(new MappingJackson2MessageConverter());

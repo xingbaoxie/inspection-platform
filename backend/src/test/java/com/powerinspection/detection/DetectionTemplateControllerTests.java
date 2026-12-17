@@ -29,7 +29,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void templatesExposeRealDetectionItems() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(get("/api/v1/detection-templates").header("Authorization", bearer(token)))
       .andExpect(status().isOk())
@@ -41,7 +41,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void acceptsCustomDetectionItemsOutsidePresetTypes() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -72,7 +72,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void persistsDetectionRiskRules() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     String created = mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -113,7 +113,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void rejectsInvalidAlarmSeverity() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -130,7 +130,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void rejectsAlarmSeverityWithDifferentCasing() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -147,7 +147,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void legacyTemplateExplicitlyDefaultsToAlarmDisabled() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(get("/api/v1/detection-templates/tpl_route_001")
         .header("Authorization", bearer(token)))
@@ -159,7 +159,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void persistsAlarmModeAndDefaultsLegacyItemsToOff() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -181,7 +181,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void rejectsInvalidAlarmMode() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -198,7 +198,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void allowsMultipleCustomItemsWhenItemIdsAreDistinct() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -216,7 +216,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void rejectsEnabledDetectionWithoutPrompt() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -235,7 +235,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void rejectsDuplicateItemIdsEvenWhenTypesAreShared() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
 
     mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
@@ -256,7 +256,7 @@ class DetectionTemplateControllerTests {
 
   @Test
   void createsAndEditsTemplateItems() throws Exception {
-    String token = login("admin", "Admin@123");
+    String token = login("admin", "Aa123456");
     String created = mockMvc.perform(post("/api/v1/detection-templates")
         .header("Authorization", bearer(token))
         .contentType(MediaType.APPLICATION_JSON)

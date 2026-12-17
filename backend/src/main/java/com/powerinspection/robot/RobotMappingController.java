@@ -73,7 +73,9 @@ public class RobotMappingController {
         .header("X-Operator", operator.getId());
     if (body != null) req.header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body.toString()));
     try {
-      var response = client.send(req.build(), HttpResponse.BodyHandlers.ofString());
+      var response = body == null
+          ? RobotHttpRead.get(client, req.build(), HttpResponse.BodyHandlers.ofString())
+          : client.send(req.build(), HttpResponse.BodyHandlers.ofString());
       var payload = mapper.readTree(response.body());
       int status = response.statusCode();
       if (status >= 400) {

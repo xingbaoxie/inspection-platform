@@ -1,3 +1,4 @@
+import rosorin from './rosorin-geometry.json'
 import type { EditableKeepoutZone, JsonObject, Pose2D, RouteExecutorDocumentV3, RosMapState } from '@/types/routeExecutor'
 import { mapToPixel, pixelToMap, rosMapImageFileName, round3 } from '@/utils/rosMap'
 
@@ -24,7 +25,10 @@ const ROBOT_FOOTPRINT = [
   { x: -0.367, y: 0 }, { x: -0.34593, y: -0.10591 }, { x: -0.28594, y: -0.19569 }, { x: -0.19616, y: -0.25568 },
   { x: -0.09025, y: -0.27675 }, { x: 0.01566, y: -0.25568 }, { x: 0.10544, y: -0.19569 }, { x: 0.16543, y: -0.10591 },
 ]
-const FOOTPRINT_PADDING = 0.01
+const ROSORIN_FOOTPRINT = [
+  { x: rosorin.front, y: rosorin.left }, { x: -rosorin.rear, y: rosorin.left },
+  { x: -rosorin.rear, y: -rosorin.right }, { x: rosorin.front, y: -rosorin.right },
+]
 const EPSILON = 1e-9
 
 export function describeMapClass(kind: MapClass) {
@@ -45,18 +49,20 @@ export function classifyMapCoordinate(map: RosMapState, x: number, y: number): M
   return 'unknown'
 }
 
-export function transformFootprint(pose: Pose2D, padded = false) {
+export function transformFootprint(pose: Pose2D, padded = false, rosorinBase = false) {
+  const body = rosorinBase ? ROSORIN_FOOTPRINT : ROBOT_FOOTPRINT
+  const padding = rosorinBase ? rosorin.padding : 0.01
   const footprint = padded
-    ? ROBOT_FOOTPRINT.map((point) => ({ x: point.x + (point.x > 0 ? FOOTPRINT_PADDING : point.x < 0 ? -FOOTPRINT_PADDING : 0), y: point.y + (point.y > 0 ? FOOTPRINT_PADDING : point.y < 0 ? -FOOTPRINT_PADDING : 0) }))
-    : ROBOT_FOOTPRINT
+    ? body.map((point) => ({ x: point.x + (point.x > 0 ? padding : point.x < 0 ? -padding : 0), y: point.y + (point.y > 0 ? padding : point.y < 0 ? -padding : 0) }))
+    : body
   const cos = Math.cos(pose.yaw || 0)
   const sin = Math.sin(pose.yaw || 0)
   return footprint.map((point) => ({ x: pose.x + point.x * cos - point.y * sin, y: pose.y + point.x * sin + point.y * cos }))
 }
 
-export function classifyFootprint(map: RosMapState, zones: EditableKeepoutZone[], pose: Pose2D): MapClass {
+export function classifyFootprint(map: RosMapState, zones: EditableKeepoutZone[], pose: Pose2D, rosorinBase = false): MapClass {
   if (!map.width || !map.height || !map.pixels) return 'unloaded'
-  const footprint = transformFootprint(pose, true)
+  const footprint = transformFootprint(pose, true, rosorinBase)
   const activeZones = zones.filter((zone) => zone.enabled && zone.type === 'hard_keepout' && zone.polygon.length >= 3)
   if (activeZones.some((zone) => pointInPolygon(pose, zone.polygon) || polygonsIntersect(footprint, zone.polygon))) return 'keepout'
 
@@ -80,7 +86,7 @@ export function classifyFootprint(map: RosMapState, zones: EditableKeepoutZone[]
   return 'free'
 }
 
-export function calculateRouteSafety(map: RosMapState, zones: EditableKeepoutZone[], points: RouteSafetyPoint[]): CalculatedRouteSafety {
+export function calculateRouteSafety(map: RosMapState, zones: EditableKeepoutZone[], points: RouteSafetyPoint[], rosorinBase = false): CalculatedRouteSafety {
   const activeZones = zones.filter((zone) => zone.enabled && zone.type === 'hard_keepout' && zone.polygon.length >= 3)
   const problems: string[] = []
   const warnings: string[] = []
@@ -88,9 +94,9 @@ export function calculateRouteSafety(map: RosMapState, zones: EditableKeepoutZon
   let minimum: number | null = null
 
   for (const point of points) {
-    const kind = classifyFootprint(map, zones, point)
+    const kind = classifyFootprint(map, zones, point, rosorinBase)
     if (kind !== 'free') problems.push(`${point.label} footprint(${round3(point.x)}, ${round3(point.y)})=${describeMapClass(kind)}`)
-    const footprint = transformFootprint(point, true)
+    const footprint = transformFootprint(point, true, rosorinBase)
     const distances = activeZones.map((zone) => polygonDistance(footprint, zone.polygon))
     const distance = distances.length ? Math.min(...distances) : null
     if (distance !== null) minimum = minimum === null ? distance : Math.min(minimum, distance)
@@ -112,7 +118,7 @@ export function calculateRouteSafety(map: RosMapState, zones: EditableKeepoutZon
   }
 }
 
-export function validateAnnotationExport(map: RosMapState, imageSha256: string, zones: EditableKeepoutZone[], points: RouteSafetyPoint[]): string[] {
+export function validateAnnotationExport(map: RosMapState, imageSha256: string, zones: EditableKeepoutZone[], points: RouteSafetyPoint[], rosorinBase = false): string[] {
   if (!map.width || !map.height || !map.pixels) return ['请先加载对应的 PGM 地图后再保存或导出。']
   if (!map.yamlName || !map.pgmName || !map.image || rosMapImageFileName(map.image).toLowerCase() !== rosMapImageFileName(map.pgmName).toLowerCase() || !/^[0-9a-f]{64}$/.test(imageSha256)) {
     return ['当前地图身份不完整，请重新加载 YAML 和 PGM 后再保存或导出。']
@@ -123,7 +129,7 @@ export function validateAnnotationExport(map: RosMapState, imageSha256: string, 
     if (Math.abs(polygonArea(zone.polygon)) <= EPSILON) return [`${zone.name || zone.id} 的 polygon 面积必须大于零。`]
     return []
   })
-  return [...zoneProblems, ...calculateRouteSafety(map, zones, points).warnings.filter((warning) => warning.includes('footprint('))]
+  return [...zoneProblems, ...calculateRouteSafety(map, zones, points, rosorinBase).warnings.filter((warning) => warning.includes('footprint('))]
 }
 
 export function applyRouteSafety(document: RouteExecutorDocumentV3, safety: CalculatedRouteSafety): RouteExecutorDocumentV3 {

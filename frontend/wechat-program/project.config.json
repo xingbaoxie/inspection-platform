@@ -2,12 +2,7 @@
   "description": "智能巡检平台 - 微信小程序",
   "packOptions": {
     "ignore": [],
-    "include": [
-      {
-        "value": "assets/maps/site_001/map.txt",
-        "type": "file"
-      }
-    ]
+    "include": []
   },
   "setting": {
     "bundle": false,

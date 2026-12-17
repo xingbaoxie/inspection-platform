@@ -42,7 +42,7 @@ class RouteRevisionControllerTests {
 
   @Test
   void recognitionPointPublishesTemplateSnapshot() throws Exception {
-    String auth = bearer(login("dispatcher", "Disp@123"));
+    String auth = bearer(login("dispatcher", "Aa123456"));
     String routeId = "route_inspection_actions";
     String mapId = createMapAsset("site_001", "map_inspection_actions");
     dataStore.upsert(DataCategory.ROUTE, map("id", routeId, "name", "动作验证", "mapId", mapId));
@@ -67,7 +67,7 @@ class RouteRevisionControllerTests {
 
   @Test
   void deleteRouteArchivesHistoricalReferencesAndKeepsRouteReadOnly() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String siteId = "site_route_archive";
     String routeId = "route_archive_history";
     String robotId = "robot_route_archive";
@@ -108,8 +108,31 @@ class RouteRevisionControllerTests {
   }
 
   @Test
+  void mapFilterAppliesBeforePaginationAndCreationPersistsTheMap() throws Exception {
+    String auth = bearer(login("dispatcher", "Aa123456"));
+    String asset = createMapAsset("site_001", "map_scoped_routes");
+    for (String id : List.of("map_scope_b", "map_scope_a")) {
+      mockMvc.perform(post("/api/v1/routes").header("Authorization", auth)
+          .contentType(MediaType.APPLICATION_JSON).content(json("id", id, "name", id, "mapId", asset)))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.data.mapId").value(asset));
+    }
+    mockMvc.perform(get("/api/v1/routes/summary").header("Authorization", auth)
+        .param("mapId", asset).param("published", "false").param("sort", "name")
+        .param("direction", "asc").param("size", "1").param("page", "1"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.data.total").value(2))
+        .andExpect(jsonPath("$.data.items[0].id").value("map_scope_b"));
+    mockMvc.perform(get("/api/v1/routes/summary").header("Authorization", auth)
+        .param("mapId", asset).param("published", "true"))
+        .andExpect(jsonPath("$.data.total").value(0));
+    mockMvc.perform(get("/api/v1/routes/summary").header("Authorization", auth)
+        .param("mapId", "other_map").param("q", "map_scope"))
+        .andExpect(jsonPath("$.data.total").value(0));
+    for (String id : List.of("map_scope_b", "map_scope_a")) dataStore.delete(DataCategory.ROUTE, id);
+  }
+
+  @Test
   void routeSummaryReturnsDatabaseProjectionWithoutRoutePayload() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String siteId = "site_route_summary";
     String routeId = "route_summary";
     dataStore.upsert(DataCategory.ROUTE, map(
@@ -137,7 +160,7 @@ class RouteRevisionControllerTests {
 
   @Test
   void draftValidationOverwritesMapIdentityReportsAllIssuesAndDoesNotPersist() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String siteId = "site_draft_validate";
     String routeId = "route_draft_validate";
     mockMvc
@@ -232,7 +255,7 @@ class RouteRevisionControllerTests {
 
   @Test
   void v2DraftWithMapAssetCreatesStableV3Revision() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String siteId = "site_001";
     String routeId = "route_route_revision";
     mockMvc
@@ -270,7 +293,7 @@ class RouteRevisionControllerTests {
             .getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
     String revisionId = objectMapper.readTree(first).path("data").path("id").asText();
 
-    String viewerToken = login("viewer", "View@123");
+    String viewerToken = login("viewer", "Aa123456");
     mockMvc
         .perform(
             get("/api/v1/route-revisions/{id}", revisionId)
@@ -367,7 +390,7 @@ class RouteRevisionControllerTests {
 
   @Test
   void persistedDraftNormalizesRetainsLastPublishableReportAndChecksVersion() throws Exception {
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     String siteId = "site_draft_persistence";
     String routeId = "route_draft_persistence";
     mockMvc

@@ -69,7 +69,7 @@ class RobotSceneAssetControllerTests {
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.data.id").value(sceneId));
 
-    String token = login("dispatcher", "Disp@123");
+    String token = login("dispatcher", "Aa123456");
     mockMvc.perform(get("/api/v1/scene-assets/{id}/model", sceneId).header("Authorization", bearer(token)))
       .andExpect(status().isOk()).andExpect(content().bytes(ply));
     mockMvc.perform(get("/api/v1/scene-assets/{id}/metadata", sceneId).header("Authorization", bearer(token)))

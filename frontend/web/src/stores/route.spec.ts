@@ -8,7 +8,7 @@ vi.mock('@/api/resources', () => ({
 }))
 
 import { resourcesApi } from '@/api/resources'
-import { useRouteStore } from '@/stores/route'
+import { useRouteStore, usePlanningRouteStore } from '@/stores/route'
 
 const eastRoute: Route = {
   id: 'route-east', name: '城东巡检路线', description: '', path: [],
@@ -29,6 +29,21 @@ describe('路线列表加载', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+  })
+
+  it('规划页按地图查询和创建路线，不覆盖任务页数据', async () => {
+    const shared = useRouteStore()
+    shared.ensureRoute(westRoute)
+    const planning = usePlanningRouteStore()
+    const query = { mapId: 'east', page: 0, size: 20, published: false }
+    vi.mocked(resourcesApi.listRouteSummaries).mockResolvedValueOnce(page([]))
+    await planning.load(query)
+    expect(resourcesApi.listRouteSummaries).toHaveBeenCalledWith(query)
+    vi.mocked(resourcesApi.createRoute).mockImplementationOnce(async route => route)
+    const created = await planning.createRoute('东区', '', 'east')
+    expect(created.mapId).toBe('east')
+    expect(planning.routes[0].mapId).toBe('east')
+    expect(shared.routes.map(route => route.id)).toEqual([westRoute.id])
   })
 
   it('忽略晚于新请求返回的旧分页结果', async () => {

@@ -55,8 +55,8 @@ class RobotLocalConfirmPolicyControllerTests {
   void adminUsesDedicatedEndpointAndDisableRemainsAvailable() throws Exception {
     Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
     heartbeatService.applyBridgeSnapshot(snapshot(now, true, "1", false), now);
-    String admin = login("admin", "Admin@123");
-    String dispatcher = login("dispatcher", "Disp@123");
+    String admin = login("admin", "Aa123456");
+    String dispatcher = login("dispatcher", "Aa123456");
 
     mockMvc.perform(patch("/api/v1/robots/{id}", ROBOT_ID)
         .header("Authorization", bearer(admin))
