@@ -50,6 +50,10 @@ public class DetectionRunService {
   private static final Path RESULT_ROOT = ModelFileWebConfig.MODEL_FILE_ROOT.resolve("detection-runs").normalize();
   private static final int MAX_RESULT_BYTES = 20 * 1024 * 1024;
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private AlgorithmModelInference inference;
+  @org.springframework.beans.factory.annotation.Autowired
+  private com.inspection.platform.data.DataStoreService modelStore;
   private final DetectionRunRepository repository;
   private final RobotInspectionImageService imageService;
   private final LocateAnythingGateway gateway;
@@ -231,6 +235,44 @@ public class DetectionRunService {
     return result;
   }
 
+  private LocateAnythingResult runPointModel(String id, List<Map<String, Object>> items,
+      RobotInspectionImageEntity image, String imageUrl) throws java.io.IOException {
+    var model = modelStore.get(com.inspection.platform.data.DataCategory.ALGORITHM_MODEL, id);
+    var config = Map.<String, Object>of("fastApiUrl", model.get("fastApiUrl"), "items", items);
+    var ids = items.stream().map(item -> text(item.get("itemId"))).toList();
+    var data = inference.detect(config, ids, java.nio.file.Files.readAllBytes(imageService.resolve(image.getStorageKey())),
+        image.getContentType()).data();
+    var findings = new java.util.ArrayList<LocateAnythingFinding>();
+    var warnings = new java.util.ArrayList<String>();
+    for (var item : items) {
+      String itemId = text(item.get("itemId"));
+      var results = data.isArray() ? data : data.path("results");
+      var result = data;
+      if (results.isArray()) {
+        result = null;
+        for (var entry : results) {
+          if (itemId.equals(entry.path("itemId").asText())) { result = entry; break; }
+        }
+      }
+      if (result == null || !result.isObject() || (items.size() > 1 && !results.isArray())
+          || (result.has("itemId") && !itemId.equals(result.path("itemId").asText()))) {
+        warnings.add(itemId + "：未返回对应检测结果");
+        continue;
+      }
+      Map<String, Object> raw = new LinkedHashMap<>();
+      for (String key : List.of("reading", "unit", "state", "message", "detected", "action", "simulation", "candidate_fraction", "boxes")) {
+        if (result.hasNonNull(key)) raw.put(key, objectMapper.convertValue(result.get(key), Object.class));
+      }
+      String label = text(item.get("name"));
+      if (result.path("reading").isNumber()) label += " " + result.get("reading") + result.path("unit").asText("");
+      else label += " " + result.path("message").asText(result.path("state").asText(""));
+      if ("unknown".equalsIgnoreCase(result.path("state").asText())) warnings.add(itemId + "：状态未知，请复核");
+      findings.add(new LocateAnythingFinding(itemId, text(item.get("type")), text(item.get("prompt")),
+          result.path("score").asDouble(), List.of(), label, imageUrl, raw));
+    }
+    return new LocateAnythingResult(findings, warnings, null);
+  }
+
   private void execute(String runId) {
     DetectionRunEntity run = repository.findById(runId).orElse(null);
     if (run == null) return;
@@ -242,12 +284,16 @@ public class DetectionRunService {
       RobotInspectionImageEntity image = imageService.requireAvailable(run.getImageId());
       RobotInspectionImageService.DetectionContext context = imageService.detectionContext(image);
       List<Map<String, Object>> detections = read(run.getDetectionsJson(), DETECTION_LIST, List.of());
-      LocateAnythingResult modelResult = gateway.detectCheckpoint(new LocateAnythingRequest(
+      String modelId = "ROUTE_SNAPSHOT".equals(run.getSourceType()) && !detections.isEmpty()
+          ? text(detections.get(0).get("algorithmModelId")) : null;
+      LocateAnythingResult modelResult = modelId != null
+          ? runPointModel(modelId, detections, image, run.getInputImageUrl())
+          : gateway.detectCheckpoint(new LocateAnythingRequest(
         context.task(), context.route(), context.checkpoint(), imageService.modelImageUrl(image),
         image.getWidth(), image.getHeight(), detections, run.getId()));
       String advertised = firstText(modelResult.resultImageUrl(), modelResult.findings().stream()
         .map(LocateAnythingFinding::imageUrl).filter(StringUtils::hasText).findFirst().orElse(null));
-      StoredResult stored = storeAnnotatedImage(runId, advertised);
+      StoredResult stored = modelId == null ? storeAnnotatedImage(runId, advertised) : null;
       List<LocateAnythingFinding> findings = withResultImage(modelResult.findings(), stored == null ? null : stored.publicUrl());
       run.setStatus("SUCCEEDED");
       run.setFindingsJson(json(findings));

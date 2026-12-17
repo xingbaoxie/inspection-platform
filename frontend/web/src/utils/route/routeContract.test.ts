@@ -13,6 +13,24 @@ function fixture(group: 'valid' | 'invalid', name: string): unknown {
 }
 
 describe('路线 v3 合同', () => {
+  it('按航点保留独立规则，取消模型时移除旧规则和快照', () => {
+    const source = parseRouteDocument(fixture('valid', 'extensions-v3.json')) as RouteExecutorDocumentV3
+    const draft = toEditableRouteDraft(source)
+    draft.targets = [50, 80].map((value, i) => ({
+      ...draft.targets[0], id: 'target_' + i, capturePhoto: true, detectionTemplateId: 'meter',
+      alarmRules: { dial: { mode: 'GT', value, severity: 'HIGH', message: 'limit ' + value } },
+    }))
+    const saved = mergeManagedRouteFields(source, draft, source.map)
+    const reopened = toEditableRouteDraft(saved)
+    expect(reopened.targets.map(t => t.alarmRules?.dial.value)).toEqual([50, 80])
+    saved.targets[0].detection_snapshot = { items: [] }
+    delete reopened.targets[0].detectionTemplateId
+    const changed = mergeManagedRouteFields(saved, reopened, saved.map)
+    expect(changed.targets[0]).not.toHaveProperty('alarm_rules')
+    expect(changed.targets[0]).not.toHaveProperty('detection_snapshot')
+    expect(changed.targets[1].alarm_rules?.dial.message).toBe('limit 80')
+  })
+
   it('接受共享的合法样本', () => {
     for (const name of ['minimal-v3.json', 'extensions-v3.json', 'keepout-v3.json']) {
       const document = parseRouteDocument(fixture('valid', name)) as RouteExecutorDocumentV3

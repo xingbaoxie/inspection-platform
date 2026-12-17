@@ -31,6 +31,7 @@ export interface RouteTarget extends JsonObject {
   location?: MapPose
   task_duration_sec?: number
   detection_template_id?: string
+  alarm_rules?: PointRules
   capture_photo?: boolean
 }
 export interface PatrolRoute extends JsonObject {
@@ -79,7 +80,14 @@ export interface RouteExecutorDocumentV3 extends JsonObject {
 export type RouteExecutorDocument = RouteExecutorDocumentV2 | RouteExecutorDocumentV3
 
 export interface EditableRoutePoint extends Pose2D { name: string; publishInitialPose: boolean; covX: number; covY: number; covYaw: number }
-export interface EditableTarget extends Pose2D { id: string; name: string; taskDuration: number; capturePhoto?: boolean; detectionTemplateId?: string }
+export interface PointRule extends JsonObject {
+  mode: string
+  value?: number
+  severity: import('./index').AlarmSeverity
+  message: string
+}
+export type PointRules = Record<string, PointRule>
+export interface EditableTarget extends Pose2D { alarmRules?: PointRules; id: string; name: string; taskDuration: number; capturePhoto?: boolean; detectionTemplateId?: string }
 export interface EditableKeepoutZone { id: string; name: string; type: 'hard_keepout'; enabled: boolean; maskPaddingM?: number; polygon: Array<{ x: number; y: number }> }
 export interface EditableRouteDraft {
   sourceTemplate: RouteExecutorDocument | null

@@ -985,7 +985,7 @@ export function useRosMapRouteEditor(
     draw()
   }
 
-  function updateTargetField(id: string, field: keyof RouteExecutorTarget, value: string | number | boolean) {
+  function updateTargetField(id: string, field: keyof RouteExecutorTarget, value: string | number | boolean | NonNullable<RouteExecutorTarget["alarmRules"]>) {
     const target = targets.value.find((item) => item.id === id)
     if (!target) return
     if (field === 'name') target.name = String(value)
@@ -995,9 +995,13 @@ export function useRosMapRouteEditor(
     else if (field === 'capturePhoto') {
       target.capturePhoto = value === true
       delete target.detectionTemplateId
+      delete target.alarmRules
     } else if (field === 'detectionTemplateId') {
       target.capturePhoto = true
+      delete target.alarmRules
       target.detectionTemplateId = String(value)
+    } else if (field === "alarmRules" && typeof value === "object") {
+      target.alarmRules = value
     }
     else if (field === 'taskDuration') target.taskDuration = Number(value)
     targets.value = targets.value.map(item => item.id === id ? { ...target } : item)

@@ -128,20 +128,51 @@
                 </el-select>
               </label>
               <template v-if="selectedTarget.detectionTemplateId !== undefined">
-                <label>检测模板
-                  <el-select :model-value="selectedTarget.detectionTemplateId" placeholder="选择 AI 检测模板"
-                    @visible-change="$event && loadTemplates()" @change="updateTargetField(selectedTarget.id, 'detectionTemplateId', $event)">
-                    <el-option v-for="t in templates" :key="t.id" :label="t.name" :value="t.id" />
+                <label>算法模型
+                  <el-select :model-value="selectedTarget.detectionTemplateId" placeholder="选择已配置的算法模型"
+                    no-data-text="请先在算法配置中添加模型"
+                    @visible-change="$event && loadAlgorithmModels()" @change="updateTargetField(selectedTarget.id, 'detectionTemplateId', $event)">
+                    <el-option v-for="model in algorithmModels" :key="model.id" :label="model.name" :value="model.id" />
                   </el-select>
                 </label>
-                <small v-for="item in activeTemplate?.items.filter(i => i.enabled)" :key="item.itemId">
-                  {{ item.name }} · {{ item.alarmMode === 'ON_FINDING' ? '命中告警 · ' + ALARM_SEVERITY_LABELS[item.alarmSeverity ?? 'MEDIUM'] : '不告警' }}
-                </small>
+                <small v-if="activeModel && !enabledItems.length">请先为此模型添加并启用检测项，再发布路线。</small>
+                <div v-for="item in enabledItems" :key="item.itemId" class="point-rule">
+                  <strong>{{ item.name }} · 告警规则</strong>
+                  <el-select :model-value="pointRule(item)?.mode || 'NONE'" aria-label="告警规则"
+                    @change="setRule(item, { mode: $event })">
+                    <el-option label="仅识别，不告警" value="NONE" />
+                    <template v-if="['METER', 'METER_READING'].includes(item.type)">
+                      <el-option label="读数大于 (>)" value="GT" />
+                      <el-option label="读数等于 (=)" value="EQ" />
+                      <el-option label="读数小于 (<)" value="LT" />
+                    </template>
+                    <template v-else-if="item.type === 'SWITCH_STATE'">
+                      <el-option label="灯亮时告警" value="ON" />
+                      <el-option label="灯灭时告警" value="OFF" />
+                    </template>
+                    <el-option v-else label="检测到目标时告警" value="FOUND" />
+                  </el-select>
+                  <template v-if="pointRule(item)">
+                    <label v-if="['GT','EQ','LT'].includes(pointRule(item)!.mode)">读数阈值
+                      <el-input-number :model-value="pointRule(item)?.value" :controls="false" placeholder="请输入阈值"
+                        @change="setRule(item, { value: $event ?? undefined })" />
+                    </label>
+                    <label>告警级别
+                      <el-select :model-value="pointRule(item)?.severity" @change="setRule(item, { severity: $event })">
+                        <el-option v-for="(label, key) in ALARM_SEVERITY_LABELS" :key="key" :label="label" :value="key" />
+                      </el-select>
+                    </label>
+                    <label>告警内容
+                      <el-input :model-value="pointRule(item)?.message" type="textarea" :rows="2" maxlength="200"
+                        placeholder="留空使用默认消息" @input="setRule(item, { message: $event })" />
+                    </label>
+                  </template>
+                </div>
               </template>
             </div>
           </template>
 
-          <slot name="point-controls" :point="selectedTarget" :detection-template="activeTemplate" />
+          <slot name="point-controls" :point="selectedTarget" :detection-template="activeModel" />
           <p class="status" :class="targetStatus.kind">{{ targetStatus.text }}</p>
         </el-tab-pane>
 
@@ -271,7 +302,8 @@ import { classifyFootprint, describeMapClass } from '@/utils/route/routeSafety'
 import { useRosMapRouteEditor } from '@/composables/useRosMapRouteEditor'
 import { resourcesApi } from '@/api/resources'
 import { ALARM_SEVERITY_LABELS } from '@/types'
-import type { DetectionTemplate } from '@/types'
+import type { PointRule } from '@/types/routeExecutor'
+import type { AlgorithmModel, DetectionItem } from '@/types'
 import type { RouteExecutorDocument } from '@/types/routeExecutor'
 import type { RobotCalibration, RobotPose, RouteOverlayMap, RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import { fetchMapAssetFiles } from '@/utils/mapAsset'
@@ -379,14 +411,26 @@ const activeKeepoutZone = computed(() =>
 )
 const canUndo = computed(() => historyIndex.value > 0)
 const canRedo = computed(() => historyIndex.value >= 0 && historyIndex.value < history.value.length - 1)
-const templates = ref<DetectionTemplate[]>([])
-const activeTemplate = computed(() => templates.value.find(t => t.id === selectedTarget.value?.detectionTemplateId))
-async function loadTemplates() {
-  try { templates.value = await resourcesApi.checkpointTemplates() }
-  catch { ElMessage.error('检测模板加载失败，请重新打开列表重试') }
+const algorithmModels = ref<Pick<AlgorithmModel, 'id' | 'name' | 'items'>[]>([])
+const activeModel = computed(() => algorithmModels.value.find(model => model.id === selectedTarget.value?.detectionTemplateId))
+const enabledItems = computed(() => activeModel.value?.items.filter(item => item.enabled) ?? [])
+function pointRule(item: DetectionItem) {
+  return selectedTarget.value?.alarmRules?.[item.itemId ?? '']
+}
+function setRule(item: DetectionItem, patch: Partial<PointRule>) {
+  const point = selectedTarget.value
+  if (!point || !item.itemId) return
+  const rules = { ...point.alarmRules }
+  if (patch.mode === 'NONE') delete rules[item.itemId]
+  else rules[item.itemId] = Object.assign({ severity: 'MEDIUM' as const, message: '', mode: 'NONE' }, pointRule(item), patch)
+  updateTargetField(point.id, 'alarmRules', rules)
+}
+async function loadAlgorithmModels() {
+  try { algorithmModels.value = await resourcesApi.checkpointAlgorithmModels() }
+  catch { ElMessage.error('算法模型加载失败，请重新打开列表重试') }
 }
 watch(() => selectedTarget.value?.detectionTemplateId, id => {
-  if (id !== undefined && !templates.value.length) void loadTemplates()
+  if (id !== undefined && !algorithmModels.value.length) void loadAlgorithmModels()
 }, { immediate: true })
 function setInspectionAction(action: string) {
   if (!selectedTarget.value) return
@@ -1301,4 +1345,9 @@ label {
 .navigation-panel .run-info { position: sticky; top: 0; z-index: 1; background: #fff; }
 .run-info { padding: 16px; font-size: 13px; color: #334155; line-height: 1.6; border-bottom: 1px solid #e2e8f0; }
 .run-info p { margin: 10px 0 0; color: #b45309; }
+</style>
+
+<style scoped>
+.point-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--el-border-color-light); }
+.point-rule label { display: grid; gap: 4px; }
 </style>

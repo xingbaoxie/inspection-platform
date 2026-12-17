@@ -11,6 +11,7 @@ public final class DataCategory {
   public static final String ALARM_WORK_ORDER_POLICY = "alarmWorkOrderPolicies";
   public static final String WORK_ORDER = "workOrders";
   public static final String DETECTION_TEMPLATE = "detectionTemplates";
+  public static final String ALGORITHM_MODEL = "algorithmModels";
   public static final String NOTIFICATION = "notifications";
   public static final String AGENT_SESSION = "agentSessions";
   public static final String AGENT_RUN = "agentRuns";

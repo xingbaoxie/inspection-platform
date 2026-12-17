@@ -39,7 +39,10 @@ public class DetectionAlarmService {
     if (!StringUtils.hasText(detectionRunId) || findings == null) return created;
     for (LocateAnythingFinding finding : findings) {
       Map<String, Object> item = matchingItem(detections, finding);
-      if (item == null || !DetectionRiskRules.isOnFinding(item)) continue;
+      if (item == null) continue;
+      boolean matches = item.containsKey("algorithmModelId")
+          ? PointAlarmRules.matches(item, finding.rawResult()) : DetectionRiskRules.isOnFinding(item);
+      if (!matches) continue;
       String itemId = text(item.get("itemId"));
       String findingKey = findingKey(detectionRunId, itemId, finding.bbox());
       if (alarmRepository.existsByFindingKey(findingKey)) continue;

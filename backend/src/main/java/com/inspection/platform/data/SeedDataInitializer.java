@@ -126,8 +126,43 @@ public class SeedDataInitializer implements ApplicationRunner {
     }
   }
 
+  private void demoModel(String key, String name, String type, String label) {
+    var item = map("itemId", key, "type", type, "name", label, "displayLabel", label,
+        "enabled", true, "prompt", label, "alarmMode", "OFF");
+    dataStore.upsert(DataCategory.ALGORITHM_MODEL, map(
+        "id", "algorithm_" + key, "name", name,
+        "fastApiUrl", "http://192.168.11.92:18093/v1/" + key + "/read",
+        "items", List.of(item), "createdAt", java.time.Instant.now().toString()));
+  }
+
   private void seedBusinessData() {
     ensureSingleRobot();
+    if (demoAccounts && dataStore.list(DataCategory.ALGORITHM_MODEL).isEmpty()) {
+      demoModel("gauge", "仪表盘数据检测", "METER_READING", "表计读数");
+      demoModel("lamp", "灯光开关检测", "SWITCH_STATE", "指示灯亮灭");
+      demoModel("level", "水位识别", "METER_READING", "水位刻度估读");
+    }
+    if (demoAccounts && dataStore.find(DataCategory.ALGORITHM_MODEL, "algorithm_floor") == null
+        && dataStore.list(DataCategory.ALGORITHM_MODEL).stream().noneMatch(model ->
+            String.valueOf(model.get("fastApiUrl")).endsWith("/v1/floor/read"))) {
+      var floor = map("itemId", "floor", "type", "CUSTOM", "name", "地面积水",
+          "displayLabel", "疑似地面积水", "enabled", true,
+          "prompt", "对比 B2 干地参考图，定位管道下方疑似水迹，强反光或未标定时待复核");
+      dataStore.upsert(DataCategory.ALGORITHM_MODEL, map(
+          "id", "algorithm_floor", "name", "地面积水识别（B2）",
+          "fastApiUrl", "http://192.168.50.186:18093/v1/floor/read",
+          "items", List.of(floor), "createdAt", java.time.Instant.now().toString()));
+      org.slf4j.LoggerFactory.getLogger(SeedDataInitializer.class).info("Registered B2 floor model algorithm_floor");
+    }
+    if (demoAccounts && Boolean.parseBoolean(System.getenv("B2_MIGRATE_LOCAL_ENDPOINT"))) {
+      var existing = dataStore.find(DataCategory.ALGORITHM_MODEL, "algorithm_floor");
+      if (existing != null && "http://127.0.0.1:18094/v1/floor/read".equals(existing.get("fastApiUrl"))) {
+        var updated = new LinkedHashMap<>(existing);
+        updated.put("fastApiUrl", "http://192.168.50.186:18093/v1/floor/read");
+        dataStore.upsert(DataCategory.ALGORITHM_MODEL, updated);
+        org.slf4j.LoggerFactory.getLogger(SeedDataInitializer.class).info("B2 model migrated to {}", updated.get("fastApiUrl"));
+      }
+    }
     if (dataStore.list(DataCategory.DETECTION_TEMPLATE).isEmpty()) {
       template(
           "tpl_route_001",

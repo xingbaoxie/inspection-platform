@@ -202,31 +202,53 @@ public class RouteRevisionService {
       requiredText(mapAsset.get("pgmSha256"), "地图资产缺少 PGM SHA-256"), Instant.now().toString());
   }
 
-  private List<RouteDocumentValidator.ValidationIssue> resolveInspections(JsonNode document, boolean publish) {
+  List<RouteDocumentValidator.ValidationIssue> resolveInspections(JsonNode document, boolean publish) {
     List<RouteDocumentValidator.ValidationIssue> issues = new ArrayList<>();
     int index = -1;
     for (JsonNode entry : document.path("targets")) {
       index++;
       if (!(entry instanceof ObjectNode point)) continue;
       point.remove("detection_snapshot");
-      if (!point.has("detection_template_id")) continue;
+      if (!point.has("detection_template_id") && !point.has("alarm_rules")) continue;
       String id = point.path("detection_template_id").asText("");
-      Map<String, Object> template = id.isBlank() ? null : dataStore.find(DataCategory.DETECTION_TEMPLATE, id);
-      if (point.path("capture_photo").asBoolean() && template != null && "CHECKPOINT".equals(template.get("scope"))) {
-        JsonNode config = objectMapper.valueToTree(DetectionTemplates.normalizeStored(template));
+      Map<String, Object> model = id.isBlank() ? null : dataStore.find(DataCategory.ALGORITHM_MODEL, id);
+      Map<String, Object> template = model == null && !id.isBlank() ? dataStore.find(DataCategory.DETECTION_TEMPLATE, id) : null;
+      if (point.path("capture_photo").asBoolean() && (model != null || (template != null && "CHECKPOINT".equals(template.get("scope"))))) {
+        JsonNode config = objectMapper.valueToTree(model != null ? model : DetectionTemplates.normalizeStored(template));
         ArrayNode enabled = objectMapper.createArrayNode();
         config.path("items").forEach(item -> { if (item.path("enabled").asBoolean(true)) enabled.add(item); });
+        if (model == null && point.has("alarm_rules")) {
+          issues.add(new RouteDocumentValidator.ValidationIssue("INVALID_POINT_ALARM",
+              "/targets/" + index + "/alarm_rules", "航点告警规则需要关联有效的算法模型", "ERROR"));
+          continue;
+        }
+        if (model != null) {
+          JsonNode rules = point.path("alarm_rules");
+          int bound = 0;
+          boolean valid = rules.isMissingNode() || rules.isObject();
+          for (JsonNode item : enabled) {
+            JsonNode rule = rules.get(item.path("itemId").asText());
+            if (rule != null) bound++;
+            valid &= com.inspection.platform.detection.PointAlarmRules.bind((ObjectNode) item, rule, id);
+          }
+          if (!valid || bound != rules.size()) {
+            issues.add(new RouteDocumentValidator.ValidationIssue("INVALID_POINT_ALARM",
+                "/targets/" + index + "/alarm_rules", point.path("name").asText() + "：请检查告警条件、阈值及启用的检测项，模型已变更时请重新选择", "ERROR"));
+            continue;
+          }
+        }
         if (!enabled.isEmpty()) {
           if (publish) {
             ObjectNode snapshot = point.putObject("detection_snapshot");
             snapshot.put("name", config.path("name").asText());
+            if (model != null) snapshot.put("algorithm_model_id", id);
             snapshot.set("items", enabled);
           }
           continue;
         }
       }
       issues.add(new RouteDocumentValidator.ValidationIssue("INVALID_DETECTION_TEMPLATE",
-          "/targets/" + index, point.path("name").asText() + "：请选择含启用检测项的检查点模板并开启拍照", "ERROR"));
+          "/targets/" + index, point.path("name").asText() + "：请选择含启用检测项的算法模型并开启拍照", "ERROR"));
     }
     return issues;
   }

@@ -112,7 +112,13 @@ const router = createRouter({
           path: 'detection',
           name: 'Detection',
           component: () => import('@/views/DetectionStrategy.vue'),
-          meta: { title: '检测策略', requiresAuth: true, permissions: ['page:detection', 'detection:manage'], breadcrumbs: [{ label: '资产感知' }, { label: '检测策略' }] },
+          meta: { title: '算法检测', requiresAuth: true, permissions: ['page:detection', 'detection:manage'], breadcrumbs: [{ label: '基础资源' }, { label: '算法检测' }] },
+        },
+        {
+          path: 'algorithm-models',
+          name: 'AlgorithmModels',
+          component: () => import('@/views/AlgorithmModels.vue'),
+          meta: { title: '算法配置', requiresAuth: true, permissions: ['page:detection', 'detection:manage'], breadcrumbs: [{ label: '基础资源' }, { label: '算法配置' }] },
         },
         {
           path: 'records',

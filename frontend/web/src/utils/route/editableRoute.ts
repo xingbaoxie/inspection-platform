@@ -54,5 +54,5 @@ export function toEditableRouteDraft(document: RouteExecutorDocument, context?: 
 
 function toEditableTarget(target: RouteExecutorDocument['targets'][number]): EditableTarget {
   const pose = poseOf(target.pose ?? target.location)
-  return { id: target.id, name: target.name || target.id, ...pose, detectionTemplateId: target.detection_template_id, capturePhoto: target.capture_photo === true, taskDuration: finiteNumber(target.task_duration_sec, 0) }
+  return { id: target.id, name: target.name || target.id, ...pose, alarmRules: target.alarm_rules, detectionTemplateId: target.detection_template_id, capturePhoto: target.capture_photo === true, taskDuration: finiteNumber(target.task_duration_sec, 0) }
 }

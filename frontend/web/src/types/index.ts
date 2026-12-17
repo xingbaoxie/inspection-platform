@@ -163,6 +163,18 @@ export interface Area {
   polygon: LatLng[]
 }
 
+export interface ReadingCondition {
+  operator: 'GT' | 'EQ' | 'LT'
+  value: number
+}
+
+export interface AlgorithmModel {
+  id: string
+  name: string
+  fastApiUrl: string
+  items: DetectionItem[]
+}
+
 export interface DetectionItem {
   itemId?: string
   type: DetectionType
@@ -172,6 +184,7 @@ export interface DetectionItem {
   prompt?: string
   threshold: number
   alarmMode?: AlarmMode
+  readingCondition?: ReadingCondition
   /** Legacy fields are accepted while stored route/template data is upgraded. */
   alarmEnabled?: boolean
   alarmOnFinding?: boolean

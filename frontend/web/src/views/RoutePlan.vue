@@ -619,7 +619,7 @@ async function confirmPointNavigation(point: EditableTarget | null) {
   await navigateToPoint(goal)
 }
 
-function pointActionBlock(point: EditableTarget | null, template?: DetectionTemplate, checkingDuringAction = false) {
+function pointActionBlock(point: EditableTarget | null, template?: Pick<DetectionTemplate, 'items'>, checkingDuringAction = false) {
   if (!point) return '请先添加或选中巡检点'
   if (!rosorinBase.value) return '请核对登记车型'
   if (!canNavigateToPoint.value) return pointNavigationHint.value || '请核对定位和停车状态'
@@ -634,7 +634,7 @@ function pointActionBlock(point: EditableTarget | null, template?: DetectionTemp
   if (point.detectionTemplateId !== undefined) {
     if (!can('detection:manage')) return '当前账号没有图片检测权限'
     const enabled = template?.items.filter(item => item.enabled)
-    if (!enabled?.length || enabled.some(item => !item.prompt?.trim())) return '请选择含有效检测项的模板'
+    if (!enabled?.length || enabled.some(item => !item.prompt?.trim())) return '请选择含有效检测项的算法模型'
   }
   return ''
 }
@@ -651,7 +651,7 @@ function pointActionDelay(ms: number, signal: AbortSignal) {
   })
 }
 
-async function runPointAction(point: EditableTarget | null, template?: DetectionTemplate) {
+async function runPointAction(point: EditableTarget | null, template?: Pick<DetectionTemplate, 'items'>) {
   if (!point || pointActionBlock(point, template)) return
   clearPointAction()
   const target = { ...point }
@@ -696,20 +696,13 @@ async function runPointAction(point: EditableTarget | null, template?: Detection
 
     const form = new FormData()
     form.append('image', photo, 'checkpoint-test.jpg')
-    form.append('detections', JSON.stringify(detect.items.map(item => ({ ...item, alarmMode: 'OFF' }))))
+    detect.items.filter(item => item.enabled && item.itemId).forEach(item => form.append('itemIds', item.itemId!))
     update('正在识别测试照片')
-    let result = await resourcesApi.manualLocateDetection(form)
-    const deadline = performance.now() + 180_000
-    while (result.status === 'RUNNING' && !signal.aborted) {
-      if (performance.now() >= deadline) throw new Error('等待识别结果超时')
-      await pointActionDelay(2000, signal)
-      signal.throwIfAborted()
-      result = await resourcesApi.getManualLocateDetection(result.requestId)
-    }
+    const { data } = await http.postForm<{ data: { reading?: number; unit?: string; state?: string; message?: string } }>(
+      '/algorithm-models/' + encodeURIComponent(target.detectionTemplateId!) + '/detect', form)
     signal.throwIfAborted()
-    if (result.status !== 'SUCCEEDED') throw new Error(result.errorMessage || '识别未完成')
-    pointActionResult.value = { pointId: target.id, photoUrl, imageUrl: result.resultImageUrl || photoUrl, detection: result,
-      message: `识别完成 · ${result.findings.length} 项结果` }
+    const result = typeof data.reading === 'number' ? data.reading + (data.unit || '') : data.message || data.state || '无读数'
+    update('测试识别 · ' + result + '（测试不产生告警）')
   } catch (failure) {
     if (!signal.aborted) update(`动作失败 · ${errorMessage(failure, '请重试')}`)
   } finally {

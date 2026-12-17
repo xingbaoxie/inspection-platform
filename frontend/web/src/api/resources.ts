@@ -3,6 +3,7 @@ import { openapiClient } from '@/generated/api-client'
 import type {
   Alarm,
   AlarmWorkOrderPolicy,
+  AlgorithmModel,
   Checkpoint,
   DetectionTemplate,
   DetectionItem,
@@ -177,7 +178,7 @@ export const resourcesApi = {
     return http.get<RobotTrackResponse>(`/robots/${encodeURIComponent(robotId)}/track${suffix}`)
   },
 
-  checkpointTemplates: () => http.get<DetectionTemplate[]>('/detection-templates/checkpoint-options'),
+  checkpointAlgorithmModels: () => http.get<Pick<AlgorithmModel, 'id' | 'name' | 'items'>[]>('/algorithm-models/checkpoint-options'),
   listDetectionTemplates: (query: ListQuery = {}) => http.get<PageResult<DetectionTemplate>>(`/detection-templates${listQueryString(query)}`),
   getDetectionTemplate: (id: string) => http.get<DetectionTemplate>(`/detection-templates/${encodeURIComponent(id)}`),
   createDetectionTemplate: (template: Omit<DetectionTemplate, 'id' | 'createdAt'>) =>

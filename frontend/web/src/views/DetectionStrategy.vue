@@ -1,17 +1,15 @@
 <template>
   <div class="detection-page">
     <PageHeader
-      title="检测策略"
+      title="算法检测"
       description="上传本地图片或选择机器人巡检照片，配置检测项后查看识别结果和标注位置。"
-      :breadcrumbs="[{ label: '资产感知' }, { label: '检测策略' }]"
+      :breadcrumbs="[{ label: '基础资源' }, { label: '算法检测' }]"
     />
 
     <el-card shadow="never" class="workbench-card">
       <template #header>
         <div class="card-header">
-          <div>
-            <span class="table-title">图片检测</span>
-          </div>
+          <span class="table-title">图片检测</span>
           <el-segmented v-model="sourceMode" :options="sourceOptions" />
         </div>
       </template>
@@ -65,63 +63,27 @@
 
         <section class="config-pane">
           <div class="pane-head">
-            <span class="pane-title">检测配置</span>
+            <span class="pane-title">检测模型算法</span>
           </div>
           <div class="config-body">
-            <div class="template-toolbar">
-              <el-select
-                v-model="selectedTemplateId"
-                clearable
-                placeholder="选择检测模板"
-                @change="applySelectedTemplate"
-              >
-                <el-option
-                  v-for="template in checkpointTemplates"
-                  :key="template.id"
-                  :label="template.name"
-                  :value="template.id"
-                />
-              </el-select>
-              <div class="template-actions">
-                <el-button size="small" :disabled="!selectedTemplateId" :loading="templateSaving" @click="saveSelectedTemplate">
-                  <el-icon><Check /></el-icon>
-                  保存
-                </el-button>
-                <el-button size="small" @click="openSaveAsTemplate">
-                  <el-icon><CopyDocument /></el-icon>
-                  另存为
-                </el-button>
-                <el-tooltip content="删除当前模板" placement="top">
-                  <el-button
-                    size="small"
-                    type="danger"
-                    plain
-                    circle
-                    :disabled="!selectedTemplateId"
-                    aria-label="删除当前检测模板"
-                    @click="removeSelectedTemplate"
-                  >
-                    <el-icon><Delete /></el-icon>
-                  </el-button>
-                </el-tooltip>
-              </div>
+            <el-select v-model="modelId" aria-label="算法模型" placeholder="选择算法模型" filterable
+              :disabled="modelLoading" @visible-change="$event && loadModels()">
+              <el-option v-for="model in algorithmModels" :key="model.id" :label="model.name" :value="model.id" />
+            </el-select>
+            <div v-if="activeModel" class="model-items">
+              <strong>检测项</strong>
+              <el-checkbox-group v-if="enabledModelItems.length" v-model="modelItemIds" :disabled="modelLoading">
+                <el-checkbox v-for="item in enabledModelItems" :key="item.itemId" :value="item.itemId">
+                  {{ item.name || item.type }}
+                </el-checkbox>
+              </el-checkbox-group>
+              <el-empty v-else description="该模型暂无已启用的检测项" :image-size="52" />
             </div>
-            <div v-if="sourceMode === 'ROBOT' && selectedRobotImage" class="config-source">
-              <span>{{ manualConfigSource }}</span>
-              <el-button
-                size="small"
-                :loading="checkpointSaving"
-                @click="saveCheckpointDetectionConfig"
-              >
-                <el-icon><Check /></el-icon>
-                保存到检查点
-              </el-button>
-            </div>
-            <DetectionConfig :items="manualItems" @change="updateManualItems" />
           </div>
           <div class="action-bar">
             <el-button @click="resetManualDetection">清空</el-button>
-            <el-button type="primary" :loading="detecting" @click="submitManualDetection">
+            <el-button type="primary" :loading="modelLoading"
+              :disabled="!modelId || !modelItemIds.length || !hasDetectionImage" @click="submitModelDetection">
               <el-icon><Search /></el-icon>
               开始检测
             </el-button>
@@ -134,7 +96,21 @@
             <el-tag v-if="manualResult" :type="manualStatusTagType" effect="plain">{{ manualStatusLabel }}</el-tag>
           </div>
           <div class="result-body">
-            <div v-if="manualResult" class="result-stack">
+            <el-alert v-if="modelError" :title="modelError" type="error" show-icon :closable="false" />
+            <el-empty v-else-if="modelLoading" description="正在等待模型返回检测结果" :image-size="64" />
+            <div v-else-if="modelResult" class="result-stack">
+              <strong v-if="typeof modelPayload?.message === 'string'">{{ modelPayload.message }}</strong>
+              <strong v-if="typeof modelReading === 'number'">{{ modelReading.toFixed(2) }} {{ modelUnit }}</strong>
+              <el-alert v-for="check in modelResult.checks" :key="check.name"
+                :type="check.thresholdMatched ? 'error' : 'success'" :closable="false" show-icon
+                :title="check.name + (check.thresholdMatched ? '：' + (check.message || '已触发阈值告警') : '：未触发阈值告警')" />
+              <el-image v-if="modelAnnotation" :src="modelAnnotation" :preview-src-list="[modelAnnotation]"
+                alt="模型检测标注图" fit="contain" preview-teleported />
+              <details :open="!modelAnnotation && typeof modelReading !== 'number'">
+                <summary>接口返回数据</summary><pre class="model-response">{{ modelJson }}</pre>
+              </details>
+            </div>
+            <div v-else-if="manualResult" class="result-stack">
               <div
                 v-if="manualResult.status === 'RUNNING'"
                 class="running-progress"
@@ -298,45 +274,25 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="saveTemplateDialogVisible" title="另存为检测模板" width="520px">
-      <el-form label-width="90px">
-        <el-form-item label="模板名称" required>
-          <el-input v-model="templateForm.name" maxlength="80" placeholder="例如：人员专项检测" />
-        </el-form-item>
-        <el-form-item label="模板说明">
-          <el-input v-model="templateForm.description" type="textarea" :rows="3" maxlength="300" />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="saveTemplateDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="templateSaving" @click="createDetectionTemplate">保存模板</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Check, CopyDocument, Delete, Search, UploadFilled, ZoomIn } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { Search, UploadFilled, ZoomIn } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ListPagination from '@/components/ListPagination.vue'
-import DetectionConfig from '@/components/DetectionConfig.vue'
+import { http } from '@/api/http'
 import { resourcesApi } from '@/api/resources'
 import { useDetectionStore } from '@/stores/detection'
 import { useRouteStore } from '@/stores/route'
 import { useRobotStore } from '@/stores/robot'
 import { useTaskStore } from '@/stores/task'
-import {
-  cloneDetectionItems,
-  defaultCheckpointDetectionItems,
-  ensureDetectionPrompts,
-  formatDetectionElapsed,
-  resolveRobotImageDetectionItems,
-} from '@/utils/detectionStrategy'
+import { formatDetectionElapsed } from '@/utils/detectionStrategy'
 import {
   DETECTION_LABELS,
-  type DetectionItem,
+  type AlgorithmModel,
   type DetectionRun,
   type DetectionFinding,
   type ManualDetectionResponse,
@@ -360,20 +316,37 @@ const sourceOptions = [
 const fileInputRef = ref<HTMLInputElement>()
 const selectedFile = ref<File | null>(null)
 const previewUrl = ref('')
-const detecting = ref(false)
 const manualResult = ref<(ManualDetectionResponse | DetectionRun) | null>(null)
 const selectedRobotImageId = ref('')
 const robotFilter = reactive({ taskId: '', checkpointId: '', robotId: '' })
 const importDialogVisible = ref(false)
 const importingImage = ref(false)
 const importForm = reactive({ taskId: '', robotId: '', checkpointId: '', file: null as File | null })
-const manualItems = ref<DetectionItem[]>(defaultCheckpointDetectionItems())
-const manualConfigSource = ref('使用默认检查点检测配置')
-const selectedTemplateId = ref('')
-const saveTemplateDialogVisible = ref(false)
-const templateSaving = ref(false)
-const checkpointSaving = ref(false)
-const templateForm = reactive({ name: '', description: '' })
+interface ModelDetectionResult {
+  data: Record<string, unknown> | unknown[]
+  checks: Array<{ name: string; thresholdMatched: boolean; message: string }>
+}
+const algorithmModels = ref<AlgorithmModel[]>([])
+const modelId = ref('')
+const modelItemIds = ref<string[]>([])
+const modelResult = ref<ModelDetectionResult>()
+const modelError = ref('')
+const modelLoading = ref(false)
+let modelRequest = 0
+
+const activeModel = computed(() => algorithmModels.value.find(model => model.id === modelId.value))
+const enabledModelItems = computed(() => activeModel.value?.items.filter(item => item.enabled && item.itemId) ?? [])
+const hasDetectionImage = computed(() => sourceMode.value === 'LOCAL' ? Boolean(selectedFile.value)
+  : selectedRobotImage.value?.originalAvailable === true)
+const modelPayload = computed(() =>
+  modelResult.value?.data && !Array.isArray(modelResult.value.data) ? modelResult.value.data : undefined)
+const modelReading = computed(() => modelPayload.value?.reading)
+const modelUnit = computed(() => typeof modelPayload.value?.unit === 'string' ? modelPayload.value.unit : '')
+const modelAnnotation = computed(() => typeof modelPayload.value?.annotated_jpeg_base64 === 'string'
+  ? 'data:image/jpeg;base64,' + modelPayload.value.annotated_jpeg_base64 : '')
+const modelJson = computed(() => JSON.stringify(modelResult.value?.data, (key, value: unknown) =>
+  key === 'annotated_jpeg_base64' ? undefined : value, 2))
+
 const resultImageRef = ref<{ showPreview?: () => void } | null>(null)
 const manualRunStartedAt = ref<number | null>(null)
 const elapsedNow = ref(Date.now())
@@ -389,7 +362,6 @@ const importTask = computed(() => taskStore.getTaskById(importForm.taskId))
 const importRoute = computed(() => importTask.value ? routeStore.getRouteById(importTask.value.routeId) : undefined)
 const importCheckpoints = computed(() => importRoute.value?.checkpoints ?? [])
 const importRobotName = computed(() => robotStore.getRobotById(importForm.robotId)?.name ?? importForm.robotId)
-const checkpointTemplates = computed(() => detectionStore.templates.filter((template) => template.scope === 'CHECKPOINT'))
 
 const manualStatusLabel = computed(() => {
   if (!manualResult.value) return ''
@@ -422,118 +394,56 @@ function openRunAlarms(result: ManualDetectionResponse | DetectionRun) {
   void router.push({ path: '/alarms', query: { detectionRunId: resultRunId(result) } })
 }
 
-function updateManualItems(items: DetectionItem[]) {
-  manualItems.value = items
-}
-
-function templatePayload(name: string, description: string) {
-  const items = manualItems.value.map((item) => ({ ...item }))
-  return {
-    name: name.trim(),
-    scope: 'CHECKPOINT' as const,
-    description: description.trim(),
-    items,
-    types: items.map((item) => item.type),
-    prompts: Object.fromEntries(items.filter((item) => item.prompt).map((item) => [item.type, item.prompt!])),
-  }
-}
-
-function applySelectedTemplate() {
-  const template = checkpointTemplates.value.find((item) => item.id === selectedTemplateId.value)
-  if (!template) return
-  manualItems.value = cloneDetectionItems(template.items)
-  manualConfigSource.value = `已加载模板“${template.name}”，本次修改需点击保存才会更新模板`
-}
-
-async function saveSelectedTemplate() {
-  const template = checkpointTemplates.value.find((item) => item.id === selectedTemplateId.value)
-  if (!template || !validateTemplateItems()) return
-  templateSaving.value = true
+async function loadModels() {
   try {
-    await detectionStore.updateTemplate(template.id, templatePayload(template.name, template.description))
-    ElMessage.success('检测模板已保存')
+    algorithmModels.value = await http.get<AlgorithmModel[]>('/algorithm-models')
+    const availableIds = modelItemIds.value.filter(id => enabledModelItems.value.some(item => item.itemId === id))
+    if (availableIds.length !== modelItemIds.value.length) modelItemIds.value = availableIds
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '检测模板保存失败')
-  } finally {
-    templateSaving.value = false
+    ElMessage.error(error instanceof Error ? error.message : '加载算法模型失败')
   }
 }
 
-async function saveCheckpointDetectionConfig() {
-  const image = selectedRobotImage.value
-  if (!image || !validateTemplateItems()) return
-  checkpointSaving.value = true
+function clearModelResult() {
+  modelRequest++
+  modelLoading.value = false
+  modelResult.value = undefined
+  modelError.value = ''
+}
+
+async function submitModelDetection() {
+  if (!hasDetectionImage.value || !modelId.value || !modelItemIds.value.length || modelLoading.value) return
+  stopManualDetectionPolling()
+  stopManualElapsedTimer()
+  manualResult.value = null
+  const serial = ++modelRequest
+  modelLoading.value = true
+  modelError.value = ''
+  modelResult.value = undefined
+  const id = modelId.value
+  const ids = [...modelItemIds.value]
   try {
-    let sourceRoute = routeStore.getRouteById(image.routeId)
-    if (!sourceRoute) sourceRoute = await routeStore.loadOne(image.routeId)
-    const checkpoint = sourceRoute.checkpoints.find((item) => item.id === image.checkpointId)
-    if (!checkpoint) throw new Error('图片关联的检查点不存在')
-    await routeStore.updateCheckpoint(sourceRoute.id, checkpoint.id, {
-      detections: cloneDetectionItems(manualItems.value),
-    })
-    manualConfigSource.value = `已保存为检查点“${checkpoint.name}”的正式任务检测配置`
-    ElMessage.success('检查点检测配置已保存')
+    let image: Blob | null = selectedFile.value
+    if (sourceMode.value === 'ROBOT') {
+      const imageUrl = selectedRobotImage.value?.imageUrl
+      if (!imageUrl) throw new Error('机器人原图不可用')
+      const original = await fetch(imageUrl)
+      if (!original.ok) throw new Error('无法读取机器人原图')
+      image = await original.blob()
+    }
+    if (!image?.size || !image.type.startsWith('image/')) throw new Error('请选择有效图片')
+    if (image.size > 10 * 1024 * 1024) throw new Error('图片不能超过 10 MiB')
+    if (serial !== modelRequest) return
+    const form = new FormData()
+    form.append('image', image, selectedFile.value?.name || 'robot.' + image.type.split('/')[1])
+    ids.forEach(itemId => form.append('itemIds', itemId))
+    const result = await http.postForm<ModelDetectionResult>('/algorithm-models/' + encodeURIComponent(id) + '/detect', form)
+    if (serial === modelRequest) modelResult.value = result
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '检查点检测配置保存失败')
+    if (serial === modelRequest) modelError.value = error instanceof Error ? error.message : '图片检测失败'
   } finally {
-    checkpointSaving.value = false
+    if (serial === modelRequest) modelLoading.value = false
   }
-}
-
-function openSaveAsTemplate() {
-  if (!validateTemplateItems()) return
-  const selected = checkpointTemplates.value.find((item) => item.id === selectedTemplateId.value)
-  templateForm.name = selected ? `${selected.name} 副本` : ''
-  templateForm.description = selected?.description ?? ''
-  saveTemplateDialogVisible.value = true
-}
-
-async function createDetectionTemplate() {
-  if (!templateForm.name.trim() || !validateTemplateItems()) {
-    if (!templateForm.name.trim()) ElMessage.warning('请填写模板名称')
-    return
-  }
-  templateSaving.value = true
-  try {
-    const saved = await detectionStore.addTemplate(templatePayload(templateForm.name, templateForm.description))
-    selectedTemplateId.value = saved.id
-    manualConfigSource.value = `已加载模板“${saved.name}”`
-    saveTemplateDialogVisible.value = false
-    ElMessage.success('检测模板已创建')
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '检测模板创建失败')
-  } finally {
-    templateSaving.value = false
-  }
-}
-
-async function removeSelectedTemplate() {
-  const template = checkpointTemplates.value.find((item) => item.id === selectedTemplateId.value)
-  if (!template) return
-  try {
-    await ElMessageBox.confirm(`确认删除检测模板“${template.name}”？`, '删除模板', { type: 'warning' })
-  } catch {
-    return
-  }
-  await detectionStore.removeTemplate(template.id)
-  selectedTemplateId.value = ''
-  manualItems.value = defaultCheckpointDetectionItems()
-  manualConfigSource.value = '使用默认检查点检测配置'
-  ElMessage.success('检测模板已删除')
-}
-
-function validateTemplateItems() {
-  if (!manualItems.value.length) {
-    ElMessage.warning('模板至少需要一个检测项')
-    return false
-  }
-  manualItems.value = cloneDetectionItems(manualItems.value)
-  const invalid = manualItems.value.find((item) => !item.name?.trim() || !item.displayLabel.trim() || !item.prompt?.trim())
-  if (invalid) {
-    ElMessage.warning('每个检测项都必须填写名称、框上名称和 Prompt')
-    return false
-  }
-  return true
 }
 
 function triggerFileInput() {
@@ -549,54 +459,11 @@ function onFileChange(event: Event) {
     input.value = ''
     return
   }
+  clearModelResult()
   selectedFile.value = file
   manualResult.value = null
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = URL.createObjectURL(file)
-}
-
-async function submitManualDetection() {
-  if (sourceMode.value === 'LOCAL' && !selectedFile.value) {
-    ElMessage.warning('请先上传检测图片')
-    return
-  }
-  if (sourceMode.value === 'ROBOT' && !selectedRobotImage.value) {
-    ElMessage.warning('请先选择机器人图片')
-    return
-  }
-  if (sourceMode.value === 'ROBOT' && !selectedRobotImage.value?.originalAvailable) {
-    ElMessage.warning('该原始图片已按保留策略清理，不能再次检测')
-    return
-  }
-  manualItems.value = cloneDetectionItems(manualItems.value)
-  const enabled = manualItems.value.filter((item) => item.enabled)
-  if (!enabled.length) {
-    ElMessage.warning('请至少启用一个检测项')
-    return
-  }
-  if (enabled.some((item) => !item.name?.trim() || !item.displayLabel?.trim() || !item.prompt?.trim())) {
-    ElMessage.warning('已启用检测项必须填写名称、框上名称和 Prompt')
-    return
-  }
-
-  detecting.value = true
-  const detectionPayload = ensureDetectionPrompts(manualItems.value)
-  try {
-    if (sourceMode.value === 'ROBOT') {
-      manualResult.value = await detectionStore.detectImage(selectedRobotImage.value!.id, detectionPayload)
-    } else {
-      const payload = new FormData()
-      payload.append('image', selectedFile.value!)
-      payload.append('detections', JSON.stringify(detectionPayload))
-      manualResult.value = await resourcesApi.manualLocateDetection(payload)
-    }
-    ElMessage.success('检测任务已提交')
-    const submitted = manualResult.value
-    if (submitted) startManualDetectionPolling(submitted.requestId)
-  } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '图片检测失败')
-    detecting.value = false
-  }
 }
 
 function startManualDetectionPolling(requestId: string) {
@@ -624,7 +491,6 @@ async function refreshManualDetection(requestId: string) {
     stopManualDetectionPolling()
     stopManualElapsedTimer()
     manualRunStartedAt.value = null
-    detecting.value = false
     if (result.status === 'SUCCEEDED') {
       ElMessage.success('图片检测完成')
     } else {
@@ -634,7 +500,6 @@ async function refreshManualDetection(requestId: string) {
     stopManualDetectionPolling()
     stopManualElapsedTimer()
     manualRunStartedAt.value = null
-    detecting.value = false
     ElMessage.error(error instanceof Error ? error.message : '查询检测结果失败')
   }
 }
@@ -654,13 +519,13 @@ function stopManualDetectionPolling() {
 }
 
 function resetManualDetection() {
+  clearModelResult()
   stopManualDetectionPolling()
   stopManualElapsedTimer()
   manualRunStartedAt.value = null
   selectedFile.value = null
   selectedRobotImageId.value = ''
   manualResult.value = null
-  detecting.value = false
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
   if (fileInputRef.value) fileInputRef.value.value = ''
@@ -689,27 +554,12 @@ function onRobotTaskChange() {
   void loadRobotImages()
 }
 
-async function selectRobotImage(image: RobotInspectionImage) {
+function selectRobotImage(image: RobotInspectionImage) {
+  clearModelResult()
   stopManualDetectionPolling()
   stopManualElapsedTimer()
-  manualRunStartedAt.value = null
   selectedRobotImageId.value = image.id
   manualResult.value = null
-  detecting.value = false
-  let route = routeStore.getRouteById(image.routeId)
-  if (!route) {
-    try {
-      route = await routeStore.loadOne(image.routeId)
-    } catch {
-      route = undefined
-    }
-  }
-  if (selectedRobotImageId.value !== image.id) return
-  const checkpoint = route?.checkpoints.find((item) => item.id === image.checkpointId)
-  manualItems.value = resolveRobotImageDetectionItems(image, route)
-  manualConfigSource.value = checkpoint?.detections?.length
-    ? `已加载检查点“${checkpoint.name}”的默认检测配置，可在本次检测前临时修改`
-    : '该检查点尚未配置检测项，已使用默认 5 项检测配置'
 }
 
 function openImportDialog() {
@@ -787,11 +637,11 @@ function runAssociation(run: DetectionRun) {
 }
 
 function openRun(run: DetectionRun) {
+  clearModelResult()
   stopManualDetectionPolling()
   stopManualElapsedTimer()
   manualRunStartedAt.value = null
   manualResult.value = run
-  detecting.value = run.status === 'RUNNING'
   if (run.status === 'RUNNING') startManualDetectionPolling(run.runId)
 }
 
@@ -813,7 +663,6 @@ async function openRunFromQuery() {
       ? await resourcesApi.getManualLocateDetection(runId)
       : await detectionStore.getRun(runId)
     manualResult.value = result
-    detecting.value = result.status === 'RUNNING'
     if (result.status === 'RUNNING') startManualDetectionPolling(result.requestId)
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '查询检测结果失败')
@@ -821,7 +670,7 @@ async function openRunFromQuery() {
 }
 
 onMounted(() => {
-  void detectionStore.load({ size: 100 })
+  void loadModels()
   void detectionStore.loadRuns({ size: 20 })
 })
 
@@ -833,15 +682,21 @@ onBeforeUnmount(() => {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
 
+watch(modelId, () => {
+  modelItemIds.value = []
+  clearModelResult()
+})
+watch(modelItemIds, clearModelResult)
+
 watch(sourceMode, (mode) => {
   resetManualDetection()
-  manualItems.value = defaultCheckpointDetectionItems()
-  selectedTemplateId.value = ''
-  manualConfigSource.value = '使用默认检查点检测配置'
   if (mode === 'ROBOT') void loadRobotImages()
 })
 </script>
 <style scoped>
+.model-items { margin: 16px 0; }
+.model-items .el-checkbox-group { display: grid; }
+.model-response { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; }
 .detection-page {
   --panel-border: var(--pi-border-soft, #d7dde8);
   --panel-soft: #f6f8fb;
@@ -864,6 +719,7 @@ watch(sourceMode, (mode) => {
 
 .card-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
@@ -928,36 +784,6 @@ watch(sourceMode, (mode) => {
 .config-body {
   display: flex;
   flex-direction: column;
-}
-
-.template-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.template-toolbar .el-select {
-  flex: 1;
-  min-width: 0;
-}
-
-.template-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.config-source {
-  margin-bottom: 10px;
-  color: #606266;
-  font-size: 13px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
 }
 
 .action-bar {

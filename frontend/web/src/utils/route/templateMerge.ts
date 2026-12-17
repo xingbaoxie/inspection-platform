@@ -21,8 +21,10 @@ export function mergeManagedRouteFields(
     const original = { ...sourceTargets.get(item.id) }
     delete original.detection_snapshot
     delete original.detection_template_id
+    delete original.alarm_rules
     return {
       ...original,
+      ...(item.capturePhoto && item.detectionTemplateId && item.alarmRules && Object.keys(item.alarmRules).length ? { alarm_rules: item.alarmRules } : {}),
       ...(item.detectionTemplateId !== undefined ? { detection_template_id: item.detectionTemplateId } : {}), id: item.id, name: item.name || item.id, pose: targetPose,
       ...(item.capturePhoto || sourceTargets.get(item.id)?.capture_photo !== undefined ? { capture_photo: !!item.capturePhoto } : {}),
       location: mapPose(targetPose), task_duration_sec: item.taskDuration,

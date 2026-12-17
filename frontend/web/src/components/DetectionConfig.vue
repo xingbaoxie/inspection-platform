@@ -2,13 +2,13 @@
   <div class="detection-config">
     <div class="config-toolbar">
       <span>检测项</span>
-      <el-button type="primary" plain size="small" @click="openAdd">
+      <el-button type="primary" plain size="small" :disabled="saving" @click="openAdd">
         <el-icon><Plus /></el-icon>
         添加检测项
       </el-button>
     </div>
     <el-alert
-      class="confidence-notice"
+      v-if="!modelConfiguration" class="confidence-notice"
       title="告警规则只决定模型命中后是否创建告警，不使用未校准的置信度。"
       type="info"
       :closable="false"
@@ -21,18 +21,18 @@
         </template>
       </el-table-column>
       <el-table-column label="启用" width="70" align="center">
-        <template #default="{ row }: { row: DetectionItem }">
-          <el-switch v-model="row.enabled" size="small" @change="emitChange" />
+        <template #default="{ row, $index }: { row: DetectionItem; $index: number }">
+          <el-switch :model-value="row.enabled" size="small" :disabled="saving" @change="setEnabled($index, $event === true)" />
         </template>
       </el-table-column>
-      <el-table-column label="告警规则" width="150" align="center">
+      <el-table-column v-if="!modelConfiguration" label="告警规则" :min-width="modelConfiguration ? 180 : 150" align="center">
         <template #default="{ row }: { row: DetectionItem }">
           <el-select v-model="row.alarmMode" size="small" @change="emitChange">
             <el-option v-for="option in alarmModeOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
         </template>
       </el-table-column>
-      <el-table-column label="框上目标名称" min-width="130">
+      <el-table-column v-if="!modelConfiguration" label="框上目标名称" min-width="130">
         <template #default="{ row }: { row: DetectionItem }">
           <el-input
             v-model="row.displayLabel"
@@ -42,19 +42,21 @@
           />
         </template>
       </el-table-column>
-      <el-table-column label="Prompt" min-width="140" show-overflow-tooltip>
+      <el-table-column v-if="!modelConfiguration" label="Prompt" min-width="140" show-overflow-tooltip>
         <template #default="{ row }: { row: DetectionItem }">{{ row.prompt || '-' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="92" fixed="right">
+      <el-table-column label="操作" :width="modelConfiguration ? 150 : 92" fixed="right">
         <template #default="{ row, $index }: { row: DetectionItem; $index: number }">
-          <el-button link type="primary" size="small" @click="openEdit(row, $index)">编辑</el-button>
-          <el-button link type="danger" size="small" @click="removeItem($index)">删除</el-button>
+          <el-button v-if="modelConfiguration" link type="primary" size="small" @click="viewedItem = row">查看</el-button>
+          <el-button link type="primary" size="small" :disabled="saving" @click="openEdit(row, $index)">{{ modelConfiguration ? '修改' : '编辑' }}</el-button>
+          <el-button link type="danger" size="small" :disabled="saving" @click="removeItem($index)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" :title="editingIndex === null ? '添加检测项' : '编辑检测项'" width="520px" append-to-body>
-      <el-form label-width="100px">
+    <el-dialog v-model="dialogVisible" :title="editingIndex === null ? '添加检测项' : '编辑检测项'" width="520px"
+      :show-close="!saving" :close-on-press-escape="!saving" :close-on-click-modal="!saving" append-to-body>
+      <el-form label-width="100px" :disabled="saving">
         <el-form-item label="检测类型" required>
           <el-select v-model="draft.type" style="width: 100%">
             <el-option v-for="option in DETECTION_TYPE_OPTIONS" :key="option.value" :label="option.label" :value="option.value" />
@@ -63,10 +65,10 @@
         <el-form-item label="检测项名称" required>
           <el-input v-model="draft.name" placeholder="例如：人员检测" maxlength="60" />
         </el-form-item>
-        <el-form-item label="框上名称" required>
+        <el-form-item v-if="!modelConfiguration" label="框上名称" required>
           <el-input v-model="draft.displayLabel" placeholder="例如：人员" maxlength="40" />
         </el-form-item>
-        <el-form-item label="Prompt" required>
+        <el-form-item v-if="!modelConfiguration" label="Prompt" required>
           <el-input
             v-model="draft.prompt"
             type="textarea"
@@ -77,13 +79,13 @@
           />
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="draft.enabled" /></el-form-item>
-        <el-form-item label="告警规则">
-          <el-select v-model="draft.alarmMode" style="width: 100%">
+        <el-form-item v-if="!modelConfiguration" label="告警规则">
+          <el-select v-model="rule" style="width: 100%">
             <el-option v-for="option in alarmModeOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="告警级别">
-          <el-select v-model="draft.alarmSeverity" :disabled="draft.alarmMode === 'OFF'">
+        <el-form-item v-if="!modelConfiguration" label="告警级别">
+          <el-select v-model="draft.alarmSeverity" :disabled="rule === 'OFF'">
             <el-option
               v-for="option in alarmSeverityOptions"
               :key="option.value"
@@ -92,22 +94,31 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="告警消息">
+        <el-form-item v-if="!modelConfiguration" label="告警消息">
           <el-input
             v-model="draft.alarmMessage"
             type="textarea"
             :rows="2"
             maxlength="200"
             show-word-limit
-            :disabled="draft.alarmMode === 'OFF'"
+            :disabled="rule === 'OFF'"
             placeholder="可选，留空时使用检测项默认描述"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="saveItem">确定</el-button>
+        <el-button :disabled="saving" @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveItem">{{ modelConfiguration ? '保存' : '确定' }}</el-button>
       </template>
+    </el-dialog>
+    <el-dialog :model-value="Boolean(viewedItem)" title="查看检测项" width="520px" append-to-body
+      @update:model-value="viewedItem = null">
+      <el-descriptions v-if="viewedItem" :column="1" border>
+        <el-descriptions-item label="检测项名称">{{ viewedItem.name || viewedItem.type }}</el-descriptions-item>
+        <el-descriptions-item label="检测类型">{{ DETECTION_LABELS[viewedItem.type] || viewedItem.type }}</el-descriptions-item>
+        <el-descriptions-item label="启用">{{ viewedItem.enabled ? '已启用' : '已停用' }}</el-descriptions-item>
+      </el-descriptions>
+      <template #footer><el-button @click="viewedItem = null">关闭</el-button></template>
     </el-dialog>
   </div>
 </template>
@@ -120,7 +131,12 @@ import type { AlarmMode, AlarmSeverity, DetectionItem } from '@/types'
 import { ALARM_SEVERITY_LABELS, DETECTION_LABELS, DETECTION_TYPE_OPTIONS } from '@/types'
 import { uid } from '@/utils/storage'
 
-const props = defineProps<{ items: DetectionItem[] }>()
+const props = defineProps<{
+  items: DetectionItem[]
+  modelConfiguration?: boolean
+  saving?: boolean
+  persist?: (items: DetectionItem[]) => Promise<boolean>
+}>()
 const emit = defineEmits<{ change: [DetectionItem[]] }>()
 const alarmSeverityOptions = (Object.entries(ALARM_SEVERITY_LABELS) as [AlarmSeverity, string][])
   .map(([value, label]) => ({ value, label }))
@@ -129,8 +145,12 @@ const alarmModeOptions: Array<{ value: AlarmMode; label: string }> = [
   { value: 'ON_FINDING', label: '检测到目标时告警' },
 ]
 const dialogVisible = ref(false)
+const viewedItem = ref<DetectionItem | null>(null)
 const editingIndex = ref<number | null>(null)
 const draft = reactive<DetectionItem>(emptyItem())
+const rule = ref<AlarmMode>('OFF')
+
+
 
 function emptyItem(): DetectionItem {
   return {
@@ -154,6 +174,7 @@ function assignDraft(item: DetectionItem) {
     alarmSeverity: item.alarmSeverity ?? 'MEDIUM',
     alarmMessage: item.alarmMessage ?? '',
   })
+  rule.value = props.modelConfiguration ? 'OFF' : draft.alarmMode ?? 'OFF'
 }
 
 function openAdd() {
@@ -168,31 +189,43 @@ function openEdit(item: DetectionItem, index: number) {
   dialogVisible.value = true
 }
 
-function saveItem() {
-  if (!draft.type || !draft.name?.trim() || !draft.displayLabel.trim() || !draft.prompt?.trim()) {
-    ElMessage.warning('请填写检测项名称、框上名称和 Prompt')
+async function saveItem() {
+  if (props.saving) return
+  const name = draft.name?.trim()
+  if (!draft.type || !name || (!props.modelConfiguration && (!draft.displayLabel.trim() || !draft.prompt?.trim()))) {
+    ElMessage.warning(props.modelConfiguration ? '请填写检测项名称' : '请填写检测项名称、框上名称和 Prompt')
     return
   }
   if (!alarmSeverityOptions.some((option) => option.value === draft.alarmSeverity)) {
     ElMessage.warning('请选择有效的告警级别')
     return
   }
-  if (!alarmModeOptions.some((option) => option.value === draft.alarmMode)) {
-    ElMessage.warning('请选择有效的告警规则')
-    return
-  }
   const items = props.items.map((item) => ({ ...item }))
-  const saved = { ...draft, name: draft.name.trim(), displayLabel: draft.displayLabel.trim(), prompt: draft.prompt.trim() }
+  const saved: DetectionItem = {
+    ...draft, name, displayLabel: draft.displayLabel.trim() || name, prompt: draft.prompt?.trim() || name,
+    alarmMode: rule.value,
+  }
+  delete saved.readingCondition
   delete saved.alarmEnabled
   delete saved.alarmOnFinding
   if (editingIndex.value === null) items.push(saved)
   else items[editingIndex.value] = saved
-  emit('change', items)
-  dialogVisible.value = false
+  if (await applyItems(items)) dialogVisible.value = false
 }
 
 function removeItem(index: number) {
-  emit('change', props.items.filter((_, itemIndex) => itemIndex !== index).map((item) => ({ ...item })))
+  void applyItems(props.items.filter((_, itemIndex) => itemIndex !== index))
+}
+
+function setEnabled(index: number, enabled: boolean) {
+  void applyItems(props.items.map((item, itemIndex) => itemIndex === index ? { ...item, enabled } : item))
+}
+
+async function applyItems(items: DetectionItem[]) {
+  if (props.saving) return false
+  if (props.persist) return props.persist(items)
+  emit('change', items)
+  return true
 }
 
 function emitChange() {

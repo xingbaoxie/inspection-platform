@@ -35,9 +35,9 @@
     </article>
     <article>
       <header>
-        <h2>AI 检测 <small>近 7 日 · 全部来源</small></h2>
+        <h2>算法检测 <small>近 7 日 · 全部来源</small></h2>
         <router-link v-if="can('page:detection') && can('detection:manage')" to="/detection"
-          >AI 检测 ›</router-link
+          >算法检测 ›</router-link
         >
       </header>
       <p v-if="!ready" class="empty">正在加载检测统计</p>
