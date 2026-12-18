@@ -2,6 +2,7 @@ package com.inspection.platform.task;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.inspection.platform.robot.InspectionPreflight;
 import com.inspection.platform.common.ApiException;
 import com.inspection.platform.common.Ids;
 import com.inspection.platform.data.DataCategory;
@@ -42,11 +43,13 @@ public class TaskExecutionLifecycleService {
   private final ObjectMapper objectMapper;
   private final RobotProperties robotProperties;
   private final NotificationService notificationService;
+  private final InspectionPreflight preflight;
 
   @org.springframework.beans.factory.annotation.Autowired
   public TaskExecutionLifecycleService(TaskExecutionRepository executions, TaskExecutionControlCommandRepository controlCommands, RouteRevisionRepository revisions,
       RouteDeploymentRepository deployments, RobotHeartbeatService heartbeatService, DataStoreService dataStore,
-      ObjectMapper objectMapper, RobotProperties robotProperties, NotificationService notificationService) {
+      ObjectMapper objectMapper, RobotProperties robotProperties, NotificationService notificationService,
+      InspectionPreflight preflight) {
     this.executions = executions;
     this.controlCommands = controlCommands;
     this.revisions = revisions;
@@ -56,12 +59,7 @@ public class TaskExecutionLifecycleService {
     this.objectMapper = objectMapper;
     this.robotProperties = robotProperties;
     this.notificationService = notificationService;
-  }
-
-  public TaskExecutionLifecycleService(TaskExecutionRepository executions, TaskExecutionControlCommandRepository controlCommands, RouteRevisionRepository revisions,
-      RouteDeploymentRepository deployments, RobotHeartbeatService heartbeatService, DataStoreService dataStore,
-      ObjectMapper objectMapper, RobotProperties robotProperties) {
-    this(executions, controlCommands, revisions, deployments, heartbeatService, dataStore, objectMapper, robotProperties, null);
+    this.preflight = preflight;
   }
 
   @Transactional
@@ -407,6 +405,7 @@ public class TaskExecutionLifecycleService {
       .anyMatch(item -> !Objects.equals(item.getExecutionId(), execution.getExecutionId()));
     if (occupied) throw ApiException.conflict("机器人已有冲突的活动执行");
     RouteDeploymentEntity deployment = matchingReadyDeployment(execution, revision);
+    preflight.verify(execution.getRobotId(), revision, deployment.getId());
     return new StartContext(deployment, executorRouteId(revision));
   }
 

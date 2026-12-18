@@ -96,7 +96,8 @@
               <span class="target-badge">{{ index + 1 }}</span>
               <span class="target-summary">
                 <strong>{{ target.name }}</strong>
-                <small>{{ target.detectionTemplateId !== undefined ? '拍照并识别' : target.capturePhoto ? '拍照留档' : '仅停留' }}</small>
+                <small :class="{ 'camera-action':target.capturePhoto }">{{ target.detectionTemplateId !== undefined ? '拍照并识别' : target.capturePhoto ? '拍照留档' : '仅停留' }}</small>
+                <small v-if="target.detectionTemplateId" class="rule-brief">{{targetRuleLabel(target)}}</small>
                 <small>x {{ target.x.toFixed(2) }} · y {{ target.y.toFixed(2) }} · yaw {{ target.yaw.toFixed(1) }}</small>
               </span>
               <span class="target-actions" @click.stop>
@@ -414,6 +415,12 @@ const canRedo = computed(() => historyIndex.value >= 0 && historyIndex.value < h
 const algorithmModels = ref<Pick<AlgorithmModel, 'id' | 'name' | 'items'>[]>([])
 const activeModel = computed(() => algorithmModels.value.find(model => model.id === selectedTarget.value?.detectionTemplateId))
 const enabledItems = computed(() => activeModel.value?.items.filter(item => item.enabled) ?? [])
+function targetRuleLabel(target: typeof targets.value[number]) {
+  const model=algorithmModels.value.find(m=>m.id===target.detectionTemplateId)
+  const modes:Record<string,string>={ON:'灯亮',OFF:'灯灭',FOUND:'发现目标',GT:'大于',LT:'小于',EQ:'等于'}
+  const rules=Object.values(target.alarmRules||{}).map(r=>(modes[r.mode]||r.mode)+(r.value??''))
+  return (model?.name||target.detectionTemplateId)+' · '+(rules.length?rules.join('、')+'告警':'仅识别')
+}
 function pointRule(item: DetectionItem) {
   return selectedTarget.value?.alarmRules?.[item.itemId ?? '']
 }
@@ -429,7 +436,7 @@ async function loadAlgorithmModels() {
   try { algorithmModels.value = await resourcesApi.checkpointAlgorithmModels() }
   catch { ElMessage.error('算法模型加载失败，请重新打开列表重试') }
 }
-watch(() => selectedTarget.value?.detectionTemplateId, id => {
+watch(() => targets.value.find(t=>t.detectionTemplateId!==undefined)?.detectionTemplateId, id => {
   if (id !== undefined && !algorithmModels.value.length) void loadAlgorithmModels()
 }, { immediate: true })
 function setInspectionAction(action: string) {
@@ -1348,6 +1355,8 @@ label {
 </style>
 
 <style scoped>
-.point-rule { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--el-border-color-light); }
+.target-summary .camera-action{color:#1360c4;font-weight:600}
+.target-summary .rule-brief{color:#265a88;white-space:normal;line-height:1.5}
+.point-rule{display:grid;gap:8px;padding:12px;background:#f2f7ff;border:1px solid #dae8fa;color:#16395c;border-radius:10px;min-width:0}
 .point-rule label { display: grid; gap: 4px; }
 </style>

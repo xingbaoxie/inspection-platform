@@ -213,6 +213,7 @@
                     </figure>
                   </div>
                   <template v-if="photo.run">
+                    <router-link v-if="can('detection:manage')" :to="{path:'/detection',query:{runId:photo.run.runId}}">原图、标注与算法结果</router-link>
                     <p>{{ photo.run.sourceType === 'ROUTE_SNAPSHOT' ? '路线自动识别' : '图片检测' }} · {{ photo.run.detections.map(item => item.name).join('、') }}</p>
                     <p v-if="photo.run.status === 'SUCCEEDED' || photo.run.status === 'ALARM_PENDING'">
                       {{ photo.run.findings.length ? '识别到：' + photo.run.findings.map(item => item.label).join('、') : photo.run.warnings.length ? '请复核模型反馈' : '未定位到目标' }}

@@ -156,6 +156,9 @@
             <el-descriptions-item label="检查点">{{ selected.checkpointName || '路线行进中' }}</el-descriptions-item>
             <el-descriptions-item v-if="selected.checkpointId" label="检查点 ID">{{ selected.checkpointId }}</el-descriptions-item>
             <el-descriptions-item v-if="selected.imageId" label="图片 ID">{{ selected.imageId }}</el-descriptions-item>
+            <el-descriptions-item v-if="selected.taskId && can('page:tasks') && can('task:view')" label="巡检任务">
+              <router-link :to="'/tasks/' + selected.taskId">查看任务与巡检进度</router-link>
+            </el-descriptions-item>
             <el-descriptions-item v-if="selected.detectionRunId" label="检测运行">
               <el-button v-if="can('detection:manage')" link type="primary" @click="openDetectionRun(selected)">{{ selected.detectionRunId }}</el-button>
               <span v-else>{{ selected.detectionRunId }}</span>

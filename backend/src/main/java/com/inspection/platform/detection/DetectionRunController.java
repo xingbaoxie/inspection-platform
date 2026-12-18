@@ -41,7 +41,10 @@ public class DetectionRunController {
   @GetMapping("/runs/{id}")
   public ApiResponse<Map<String, Object>> get(@PathVariable String id, HttpServletRequest request) {
     permissionService.requireAny(currentUser.get(), Permission.DETECTION_MANAGE, Permission.TASK_VIEW);
-    return ApiResponse.ok(service.view(service.get(id), publicBase(request)));
+    var run = service.get(id);
+    var result = service.view(run, publicBase(request));
+    result.put("rawResultJson", run.getRawResultJson());
+    return ApiResponse.ok(result);
   }
 
   @GetMapping("/runs")

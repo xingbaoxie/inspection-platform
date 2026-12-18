@@ -56,6 +56,10 @@ public class DetectionRetentionWorker {
         Path file = resolveResult(storageKey);
         if (file == null || !delete(file)) continue;
       }
+      if (run.getInputStorageKey() != null) {
+        Path original = resolve(run.getInputStorageKey(), RESULT_ROOT);
+        if (original == null || !delete(original)) continue;
+      }
       runRepository.delete(run);
     }
   }

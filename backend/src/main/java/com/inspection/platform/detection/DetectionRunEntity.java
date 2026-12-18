@@ -27,7 +27,14 @@ public class DetectionRunEntity {
   @Column(name = "updated_at", nullable = false, length = 40) private String updatedAt;
   @Column(name = "started_at", length = 40) private String startedAt;
   @Column(name = "completed_at", length = 40) private String completedAt;
+  @Column(name = "raw_result_json", columnDefinition = "LONGTEXT") private String rawResultJson;
+  @Column(name = "input_storage_key", length = 500) private String inputStorageKey;
   @Version private long version;
+
+  public String getRawResultJson() { return rawResultJson; }
+  public void setRawResultJson(String value) { rawResultJson = value; }
+  public String getInputStorageKey() { return inputStorageKey; }
+  public void setInputStorageKey(String value) { inputStorageKey = value; }
 
   public String getId() { return id; }
   public void setId(String value) { id = value; }

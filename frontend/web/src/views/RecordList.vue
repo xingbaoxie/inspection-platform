@@ -74,6 +74,7 @@
         <div class="report-summary">
           <div class="report-title">
             <h3>{{ detailRecord.taskName }}</h3>
+            <router-link v-if="detailRecord.taskId && can('page:tasks')" :to="'/tasks/'+detailRecord.taskId">查看任务</router-link>
             <el-tag :type="detailRecord.alarmCount > 0 ? 'warning' : 'success'" size="small" effect="light">
               {{ detailRecord.alarmCount > 0 ? `${detailRecord.alarmCount} 条告警` : '无告警' }}
             </el-tag>

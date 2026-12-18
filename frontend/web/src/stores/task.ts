@@ -58,23 +58,28 @@ export const useTaskStore = defineStore('task', () => {
     return task
   }
 
-  async function refreshExecution(taskId: string) {
+  const checkedAt = new Map<string, number>()
+  async function refreshExecution(taskId: string, poll=false) {
+    // Keep execution telemetry live without probing every camera and model every two seconds.
+    const check = !poll || Date.now() - (checkedAt.get(taskId) ?? 0) > 15000
+    if (check) checkedAt.set(taskId,Date.now())
     const [execution, eligibility] = await Promise.all([
       resourcesApi.getTaskExecution(taskId).catch(() => null),
-      resourcesApi.getTaskStartEligibility(taskId).catch(() => null),
+      check ? resourcesApi.getTaskStartEligibility(taskId).catch(() => null) : null,
     ])
     if (execution) executions.value = { ...executions.value, [taskId]: execution }
+    if(check && !eligibility) delete startEligibility.value[taskId]
     if (eligibility) startEligibility.value = { ...startEligibility.value, [taskId]: eligibility }
     return execution
   }
 
-  async function refreshExecutions() {
-    await Promise.all(tasks.value.filter((task) => task.executionId).map((task) => refreshExecution(task.id)))
+  async function refreshExecutions(poll=false) {
+    await Promise.all(tasks.value.filter((task) => task.executionId).map((task) => refreshExecution(task.id,poll)))
   }
 
   function startExecutionPolling() {
     if (executionPollTimer || !tasks.value.some((task) => task.executionId)) return
-    executionPollTimer = setInterval(() => { void refreshExecutions() }, 2000)
+    executionPollTimer = setInterval(() => { void refreshExecutions(true) }, 2000)
   }
 
   function stopExecutionPolling() {

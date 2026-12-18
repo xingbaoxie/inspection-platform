@@ -58,7 +58,8 @@ class TaskExecutionLifecycleServiceTests {
   void setUp() {
     RobotProperties properties = new RobotProperties();
     properties.setMode("bridge");
-    service = new TaskExecutionLifecycleService(executions, controlCommands, revisions, deployments, heartbeats, dataStore, new ObjectMapper(), properties, notificationService);
+    service = new TaskExecutionLifecycleService(executions, controlCommands, revisions, deployments, heartbeats, dataStore, new ObjectMapper(), properties, notificationService,
+        org.mockito.Mockito.mock(com.inspection.platform.robot.InspectionPreflight.class));
     execution = execution(TaskExecutionStatus.CREATED.name());
     revision = revision();
     currentTask = new LinkedHashMap<>(task());

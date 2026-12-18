@@ -35,21 +35,32 @@ public class AlgorithmModelController extends CrudSupport {
   private final PermissionService permissions;
   private final CurrentUser user;
   private final AlgorithmModelInference inference;
+  private final DetectionRunService runs;
 
   public AlgorithmModelController(DataStoreService store, PermissionService permissions, CurrentUser user,
-      AlgorithmModelInference inference) {
+      AlgorithmModelInference inference, DetectionRunService runs) {
     super(store);
     this.permissions = permissions;
     this.user = user;
     this.inference = inference;
+    this.runs = runs;
+  }
+
+  @GetMapping("/{id}/health")
+  public ApiResponse<AlgorithmModelInference.Health> health(@PathVariable String id) {
+    permissions.require(user.get(), Permission.DETECTION_MANAGE);
+    return ApiResponse.ok(inference.check(String.valueOf(dataStore.get(CATEGORY, id).get("fastApiUrl"))));
   }
 
   @PostMapping(value = "/{id}/detect", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
   public ApiResponse<AlgorithmModelInference.Result> detect(@PathVariable String id,
-      @RequestParam("itemIds") List<String> itemIds, @RequestPart("image") MultipartFile image) throws IOException {
+      @RequestParam("itemIds") List<String> itemIds, @RequestParam(defaultValue = "false") boolean archive, @RequestPart("image") MultipartFile image) throws IOException {
     permissions.require(user.get(), Permission.DETECTION_MANAGE);
     try {
-      return ApiResponse.ok(inference.detect(dataStore.get(CATEGORY, id), itemIds, image));
+      var model = dataStore.get(CATEGORY, id);
+      var result = inference.detect(model, itemIds, image);
+      if (archive) runs.archiveTest(model, itemIds, image, result.data(), user.get().getId());
+      return ApiResponse.ok(result);
     } catch (ApiException ex) {
       throw ex;
     } catch (RuntimeException | IOException ex) {

@@ -3,6 +3,10 @@ package com.inspection.platform.detection;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.springframework.web.multipart.MultipartFile;
+import java.util.Base64;
 import com.inspection.platform.common.ApiException;
 import com.inspection.platform.common.Ids;
 import com.inspection.platform.config.ModelFileWebConfig;
@@ -223,7 +227,7 @@ public class DetectionRunService {
       originalAvailable = image != null && "AVAILABLE".equals(image.getStatus()) && StringUtils.hasText(image.getStorageKey());
     }
     result.put("originalAvailable", originalAvailable);
-    result.put("inputImageUrl", originalAvailable ? run.getInputImageUrl() : null);
+    result.put("inputImageUrl", originalAvailable ? publicImageUrl(run.getInputImageUrl(), publicModelFileBaseUrl) : null);
     result.put("resultImageUrl", publicImageUrl(run.getResultImageUrl(), publicModelFileBaseUrl));
     result.put("findings", read(run.getFindingsJson(), FINDING_LIST, List.of()));
     result.put("warnings", read(run.getWarningsJson(), STRING_LIST, List.of()));
@@ -235,15 +239,84 @@ public class DetectionRunService {
     return result;
   }
 
-  private LocateAnythingResult runPointModel(String id, List<Map<String, Object>> items,
+  public void archiveTest(Map<String, Object> model, List<String> ids, MultipartFile image, JsonNode data,
+      String operator) throws IOException {
+    List<Map<String, Object>> items = objectMapper.convertValue(model.get("items"), DETECTION_LIST);
+    items.removeIf(item -> !ids.contains(text(item.get("itemId"))));
+    items.forEach(item -> item.put("algorithmModelId", model.get("id")));
+    var run = new DetectionRunEntity();
+    String now = Instant.now().toString();
+    run.setId(Ids.next("det_run"));
+    run.setCreatedBy(operator);
+    run.setCreatedAt(now);
+    run.setStartedAt(now);
+    run.setCompletedAt(now);
+    run.setUpdatedAt(now);
+    run.setStatus("SUCCEEDED");
+    run.setSourceType("MODEL_TEST");
+    run.setDetectionsJson(json(items));
+    String suffix = switch (image.getContentType()) {
+      case "image/png" -> ".png";
+      case "image/webp" -> ".webp";
+      case "image/bmp" -> ".bmp";
+      default -> ".jpg";
+    };
+    var input = saveImage(run.getId(), "_input" + suffix, image.getBytes());
+    run.setInputStorageKey(input.storageKey());
+    run.setInputImageUrl(input.publicUrl());
+    try {
+      var parsed = parseModel(run, items, data, input.publicUrl());
+      run.setFindingsJson(json(withResultImage(parsed.findings(), run.getResultImageUrl())));
+      run.setWarningsJson(json(parsed.warnings()));
+      repository.saveAndFlush(run);
+    } catch (IOException | RuntimeException failure) {
+      Files.deleteIfExists(ModelFileWebConfig.MODEL_FILE_ROOT.resolve(input.storageKey()));
+      if (run.getResultStorageKey() != null)
+        Files.deleteIfExists(ModelFileWebConfig.MODEL_FILE_ROOT.resolve(run.getResultStorageKey()));
+      throw failure;
+    }
+  }
+
+  private StoredResult saveImage(String runId, String suffix, byte[] bytes) throws IOException {
+    String key = "detection-runs/" + runId + suffix;
+    Path file = ModelFileWebConfig.MODEL_FILE_ROOT.resolve(key).normalize();
+    if (!file.startsWith(RESULT_ROOT)) throw new IOException("检测图片路径无效");
+    Files.createDirectories(RESULT_ROOT);
+    Files.write(file, bytes);
+    return new StoredResult(key, "/model-files/" + key);
+  }
+
+  private LocateAnythingResult runPointModel(DetectionRunEntity run, String id, List<Map<String, Object>> items,
       RobotInspectionImageEntity image, String imageUrl) throws java.io.IOException {
     var model = modelStore.get(com.inspection.platform.data.DataCategory.ALGORITHM_MODEL, id);
     var config = Map.<String, Object>of("fastApiUrl", model.get("fastApiUrl"), "items", items);
     var ids = items.stream().map(item -> text(item.get("itemId"))).toList();
     var data = inference.detect(config, ids, java.nio.file.Files.readAllBytes(imageService.resolve(image.getStorageKey())),
         image.getContentType()).data();
-    var findings = new java.util.ArrayList<LocateAnythingFinding>();
+    return parseModel(run, items, data, imageUrl);
+  }
+
+  private LocateAnythingResult parseModel(DetectionRunEntity run, List<Map<String, Object>> items, JsonNode data,
+      String imageUrl) throws IOException {
+    JsonNode rawData = data.deepCopy();
     var warnings = new java.util.ArrayList<String>();
+    if (rawData instanceof ObjectNode object) {
+      JsonNode encoded = object.remove("annotated_jpeg_base64");
+      if (encoded != null && encoded.isTextual()) {
+        try {
+          byte[] jpeg = Base64.getDecoder().decode(encoded.asText());
+          if (jpeg.length < 4 || jpeg.length > MAX_RESULT_BYTES || jpeg[0] != -1 || jpeg[1] != -40)
+            throw new IllegalArgumentException();
+          var stored = saveImage(run.getId(), "_annotated.jpg", jpeg);
+          run.setResultStorageKey(stored.storageKey());
+          run.setResultImageUrl(stored.publicUrl());
+        } catch (IllegalArgumentException invalid) {
+          warnings.add("模型标注图格式无效");
+        }
+      }
+    }
+    run.setRawResultJson(json(rawData));
+    var findings = new java.util.ArrayList<LocateAnythingFinding>();
     for (var item : items) {
       String itemId = text(item.get("itemId"));
       var results = data.isArray() ? data : data.path("results");
@@ -287,13 +360,14 @@ public class DetectionRunService {
       String modelId = "ROUTE_SNAPSHOT".equals(run.getSourceType()) && !detections.isEmpty()
           ? text(detections.get(0).get("algorithmModelId")) : null;
       LocateAnythingResult modelResult = modelId != null
-          ? runPointModel(modelId, detections, image, run.getInputImageUrl())
+          ? runPointModel(run, modelId, detections, image, run.getInputImageUrl())
           : gateway.detectCheckpoint(new LocateAnythingRequest(
         context.task(), context.route(), context.checkpoint(), imageService.modelImageUrl(image),
         image.getWidth(), image.getHeight(), detections, run.getId()));
       String advertised = firstText(modelResult.resultImageUrl(), modelResult.findings().stream()
         .map(LocateAnythingFinding::imageUrl).filter(StringUtils::hasText).findFirst().orElse(null));
-      StoredResult stored = modelId == null ? storeAnnotatedImage(runId, advertised) : null;
+      StoredResult stored = modelId == null ? storeAnnotatedImage(runId, advertised)
+          : new StoredResult(run.getResultStorageKey(), run.getResultImageUrl());
       List<LocateAnythingFinding> findings = withResultImage(modelResult.findings(), stored == null ? null : stored.publicUrl());
       run.setStatus("SUCCEEDED");
       run.setFindingsJson(json(findings));
@@ -401,13 +475,7 @@ public class DetectionRunService {
       if (!contentType.startsWith("image/") || response.body().length > MAX_RESULT_BYTES) {
         throw new ModelServiceException("检测结果标注图响应非法");
       }
-      String extension = extension(advertised.getPath());
-      String storageKey = "detection-runs/" + runId + "_annotated" + extension;
-      Path target = ModelFileWebConfig.MODEL_FILE_ROOT.resolve(storageKey).normalize();
-      if (!target.startsWith(RESULT_ROOT)) throw new ModelServiceException("检测结果标注图路径非法");
-      Files.createDirectories(target.getParent());
-      Files.write(target, response.body());
-      return new StoredResult(storageKey, "/model-files/" + storageKey);
+      return saveImage(runId, "_annotated" + extension(advertised.getPath()), response.body());
     } catch (InterruptedException ex) {
       Thread.currentThread().interrupt();
       throw new ModelServiceException("检测结果标注图下载被中断", ex);

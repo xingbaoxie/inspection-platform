@@ -2,21 +2,35 @@
   <div class="detection-page">
     <PageHeader
       title="算法检测"
-      description="上传本地图片或选择机器人巡检照片，配置检测项后查看识别结果和标注位置。"
-      :breadcrumbs="[{ label: '基础资源' }, { label: '算法检测' }]"
-    />
 
+      :breadcrumbs="[{ label: '基础资源' }, { label: '算法检测' }]"
+    >
+      <template #actions><el-button icon="Setting" @click="router.push('/algorithm-models')">算法配置</el-button></template>
+    </PageHeader>
+    <section class="robot-banner test-overview">
+      <div><strong>{{ manualResult ? '检测记录详情' : activeModel?.name || '图片识别测试' }}</strong>
+        <p v-if="manualResult">{{ manualResult.detections?.map(item => item.name).join('、') }} · {{ manualResult.createdAt ? fmt(manualResult.createdAt) : manualStatusLabel }}</p>
+        <p v-else>选择图片与检测项，核对原图和标注。测试结果保留在最近检测中，不触发巡检告警。</p></div>
+      <div class="test-metric"><span>可选模型</span><b>{{algorithmModels.length}}</b></div>
+      <div class="test-metric"><span>检测记录</span><b>{{detectionStore.runTotal}}</b></div>
+    </section>
     <el-card shadow="never" class="workbench-card">
       <template #header>
         <div class="card-header">
           <span class="table-title">图片检测</span>
-          <el-segmented v-model="sourceMode" :options="sourceOptions" />
+          <el-button v-if="manualResult" @click="resetManualDetection">返回图片选择</el-button>
+          <el-segmented v-else v-model="sourceMode" :options="sourceOptions" />
         </div>
       </template>
 
-      <div class="detection-workbench">
+      <div class="detection-workbench" :class="{ comparing: manualResult }">
         <section class="media-pane">
-          <div v-if="sourceMode === 'LOCAL'" class="upload-panel" @click="triggerFileInput">
+          <el-empty v-if="manualResult && !manualResult.inputImageUrl" description="历史原图不可用" />
+          <div v-else-if="manualResult?.inputImageUrl" class="archived-input">
+            <strong>历史原图</strong><el-image fit="contain" :src="manualResult.inputImageUrl" :preview-src-list="[manualResult.inputImageUrl,manualResult.resultImageUrl || ''].filter(Boolean)" preview-teleported />
+
+          </div>
+          <div v-else-if="sourceMode === 'LOCAL'" class="upload-panel" @click="triggerFileInput">
             <input ref="fileInputRef" class="file-input" type="file" accept="image/jpeg,image/png,image/webp,image/bmp" @change="onFileChange" />
             <img v-if="previewUrl" :src="previewUrl" class="preview-img" alt="待检测图片" />
             <div v-else class="upload-empty">
@@ -61,9 +75,9 @@
           </div>
         </section>
 
-        <section class="config-pane">
+        <section v-if="!manualResult" class="config-pane">
           <div class="pane-head">
-            <span class="pane-title">检测模型算法</span>
+            <span class="pane-title">算法模型</span>
           </div>
           <div class="config-body">
             <el-select v-model="modelId" aria-label="算法模型" placeholder="选择算法模型" filterable
@@ -71,6 +85,7 @@
               <el-option v-for="model in algorithmModels" :key="model.id" :label="model.name" :value="model.id" />
             </el-select>
             <div v-if="activeModel" class="model-items">
+              <small class="model-address">{{activeModel.fastApiUrl}}</small>
               <strong>检测项</strong>
               <el-checkbox-group v-if="enabledModelItems.length" v-model="modelItemIds" :disabled="modelLoading">
                 <el-checkbox v-for="item in enabledModelItems" :key="item.itemId" :value="item.itemId">
@@ -83,7 +98,7 @@
           <div class="action-bar">
             <el-button @click="resetManualDetection">清空</el-button>
             <el-button type="primary" :loading="modelLoading"
-              :disabled="!modelId || !modelItemIds.length || !hasDetectionImage" @click="submitModelDetection">
+              :disabled="!!manualResult || !modelId || !modelItemIds.length || !hasDetectionImage" @click="submitModelDetection">
               <el-icon><Search /></el-icon>
               开始检测
             </el-button>
@@ -99,18 +114,27 @@
             <el-alert v-if="modelError" :title="modelError" type="error" show-icon :closable="false" />
             <el-empty v-else-if="modelLoading" description="正在等待模型返回检测结果" :image-size="64" />
             <div v-else-if="modelResult" class="result-stack">
+              <el-tag v-if="modelPayload?.simulation" type="warning">模拟样图</el-tag>
               <strong v-if="typeof modelPayload?.message === 'string'">{{ modelPayload.message }}</strong>
               <strong v-if="typeof modelReading === 'number'">{{ modelReading.toFixed(2) }} {{ modelUnit }}</strong>
               <el-alert v-for="check in modelResult.checks" :key="check.name"
                 :type="check.thresholdMatched ? 'error' : 'success'" :closable="false" show-icon
                 :title="check.name + (check.thresholdMatched ? '：' + (check.message || '已触发阈值告警') : '：未触发阈值告警')" />
-              <el-image v-if="modelAnnotation" :src="modelAnnotation" :preview-src-list="[modelAnnotation]"
+              <div v-if="modelAnnotation" class="evidence-title">算法标注 · 点击放大对比原图</div>
+              <el-image v-if="modelAnnotation" :src="modelAnnotation" :preview-src-list="[modelAnnotation,activePreviewUrl].filter(Boolean)"
                 alt="模型检测标注图" fit="contain" preview-teleported />
               <details :open="!modelAnnotation && typeof modelReading !== 'number'">
                 <summary>接口返回数据</summary><pre class="model-response">{{ modelJson }}</pre>
               </details>
             </div>
             <div v-else-if="manualResult" class="result-stack">
+              <div v-if="'runId' in manualResult">
+                <router-link v-if="manualResult.taskId && can('page:tasks') && can('task:view')" :to="'/tasks/'+manualResult.taskId">查看关联任务</router-link>
+                <p v-for="finding in manualResult.findings" :key="finding.itemId">{{finding.label}}</p>
+                <details v-if="manualResult.rawResultJson">
+                  <summary>原始算法结果</summary><pre class="model-response">{{manualResult.rawResultJson}}</pre>
+                </details>
+              </div>
               <div
                 v-if="manualResult.status === 'RUNNING'"
                 class="running-progress"
@@ -152,7 +176,7 @@
               </div>
               <div v-if="manualResult.resultImageUrl" class="result-image">
                 <figure>
-                  <figcaption>检测结果（所有目标已合并标注）</figcaption>
+                  <figcaption>模型标注图</figcaption>
                   <div class="result-image__canvas">
                     <el-image
                       ref="resultImageRef"
@@ -189,15 +213,15 @@
                   </div>
                 </figure>
               </div>
-              <el-empty v-else-if="manualResult.status === 'SUCCEEDED'" description="未检测到目标" :image-size="56" />
+              <el-empty v-else-if="manualResult.status === 'SUCCEEDED'" description="未返回标注图" :image-size="56" />
               <el-table :data="manualResult.findings" size="small" border>
                 <el-table-column label="检测项" min-width="120">
                   <template #default="{ row }: { row: DetectionFinding }">{{ findingItemName(row) }}</template>
                 </el-table-column>
-                <el-table-column label="框上名称" min-width="100" show-overflow-tooltip>
+                <el-table-column label="识别结果" min-width="100" show-overflow-tooltip>
                   <template #default="{ row }: { row: DetectionFinding }">{{ row.label || '-' }}</template>
                 </el-table-column>
-                <el-table-column label="bbox" min-width="120">
+                <el-table-column v-if="manualResult.findings.some(f => f.bbox?.length)" label="目标位置" min-width="120">
                   <template #default="{ row }: { row: DetectionFinding }">{{ bboxText(row.bbox) }}</template>
                 </el-table-column>
               </el-table>
@@ -214,7 +238,7 @@
           <span class="table-title">最近检测</span>
         </template>
         <div class="history-toolbar">
-          <el-button plain size="small" @click="detectionStore.loadRuns({ size: 20 })">刷新</el-button>
+          <el-button plain size="small" @click="loadRunPage(runPage)">刷新</el-button>
         </div>
           <el-table :data="detectionStore.runs" size="small">
             <el-table-column label="来源" width="110">
@@ -224,7 +248,7 @@
             <template #default="{ row }: { row: DetectionRun }">{{ runAssociation(row) }}</template>
           </el-table-column>
           <el-table-column label="状态" width="100">
-            <template #default="{ row }: { row: DetectionRun }"><el-tag :type="statusTagType(row.status)" effect="plain">{{ statusLabel(row.status) }}</el-tag></template>
+            <template #default="{ row }: { row: DetectionRun }"><el-tag v-if="needsReview(row)" type="warning">待确认</el-tag><el-tag v-else :type="statusTagType(row.status)" effect="plain">{{ statusLabel(row.status) }}</el-tag></template>
           </el-table-column>
           <el-table-column label="结果" width="90">
             <template #default="{ row }: { row: DetectionRun }">{{ row.findings.length }}</template>
@@ -250,6 +274,7 @@
             </template>
           </el-table-column>
         </el-table>
+        <ListPagination :total="detectionStore.runTotal" :page="runPage" @change="loadRunPage" />
       </el-collapse-item>
     </el-collapse>
 
@@ -281,6 +306,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search, UploadFilled, ZoomIn } from '@element-plus/icons-vue'
+import { usePermission } from '@/composables/usePermission'
 import PageHeader from '@/components/PageHeader.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import { http } from '@/api/http'
@@ -299,6 +325,7 @@ import {
   type RobotInspectionImage,
 } from '@/types'
 
+const { can } = usePermission()
 const detectionStore = useDetectionStore()
 const route = useRoute()
 const router = useRouter()
@@ -306,7 +333,12 @@ const routeStore = useRouteStore()
 const robotStore = useRobotStore()
 const taskStore = useTaskStore()
 const imagePage = ref(0)
-const historyPanel = ref<string[]>([])
+const runPage = ref(0)
+async function loadRunPage(page: number) {
+  await detectionStore.loadRuns({ page, size: 20 })
+  runPage.value = page
+}
+const historyPanel = ref<string[]>(['history'])
 const sourceMode = ref<'LOCAL' | 'ROBOT'>('LOCAL')
 const sourceOptions = [
   { label: '本地上传', value: 'LOCAL' },
@@ -365,6 +397,8 @@ const importRobotName = computed(() => robotStore.getRobotById(importForm.robotI
 
 const manualStatusLabel = computed(() => {
   if (!manualResult.value) return ''
+  if (manualResult.value.status === 'ALARM_PENDING') return '告警处理中'
+  if (needsReview(manualResult.value)) return '结果待确认'
   if (manualResult.value.status === 'RUNNING') return '检测中'
   if (manualResult.value.status === 'SUCCEEDED') return `${manualResult.value.findings.length} 个结果`
   return '检测失败'
@@ -372,6 +406,7 @@ const manualStatusLabel = computed(() => {
 
 const manualStatusTagType = computed(() => {
   if (!manualResult.value) return 'info'
+  if (needsReview(manualResult.value)) return 'warning'
   if (manualResult.value.status === 'SUCCEEDED') return 'success'
   if (manualResult.value.status === 'FAILED') return 'danger'
   return 'warning'
@@ -435,10 +470,12 @@ async function submitModelDetection() {
     if (image.size > 10 * 1024 * 1024) throw new Error('图片不能超过 10 MiB')
     if (serial !== modelRequest) return
     const form = new FormData()
+    form.append('archive', 'true')
     form.append('image', image, selectedFile.value?.name || 'robot.' + image.type.split('/')[1])
     ids.forEach(itemId => form.append('itemIds', itemId))
     const result = await http.postForm<ModelDetectionResult>('/algorithm-models/' + encodeURIComponent(id) + '/detect', form)
     if (serial === modelRequest) modelResult.value = result
+    void loadRunPage(0).catch(()=>ElMessage.warning('检测记录刷新失败'))
   } catch (error) {
     if (serial === modelRequest) modelError.value = error instanceof Error ? error.message : '图片检测失败'
   } finally {
@@ -613,6 +650,11 @@ function fmt(value: string) {
   return new Date(value).toLocaleString('zh-CN')
 }
 
+function needsReview(run: DetectionRun | ManualDetectionResponse) {
+  return run.status === 'SUCCEEDED' && (run.warnings.length > 0 ||
+    run.findings.some(finding => finding.rawResult?.state === 'unknown'))
+}
+
 function statusLabel(status: DetectionRun['status']) {
   if (status === 'ALARM_PENDING') return '告警处理中'
   return status === 'RUNNING' ? '检测中' : status === 'SUCCEEDED' ? '成功' : '失败'
@@ -623,25 +665,30 @@ function statusTagType(status: DetectionRun['status']) {
 }
 
 function runSourceLabel(sourceType: DetectionRun['sourceType']) {
+  if (sourceType === 'MODEL_TEST') return '算法测试'
   if (sourceType === 'ROBOT_IMAGE') return '机器人图片'
   if (sourceType === 'TASK_CHECKPOINT' || sourceType === 'ROUTE_SNAPSHOT') return '正式任务'
   return '本地上传'
 }
 
 function runAssociation(run: DetectionRun) {
-  if (!run.taskId) return '-'
-  const taskName = taskStore.getTaskById(run.taskId)?.name ?? run.taskId
-  const checkpointName = routeStore.routes.flatMap((route) => route.checkpoints)
-    .find((item) => item.id === run.checkpointId)?.name ?? run.checkpointId ?? '-'
+  if (!run.taskId) return run.detections.map(d=>d.name).join('、') || '-'
+  const task = taskStore.getTaskById(run.taskId)
+  const taskName = task?.name ?? run.taskId
+  const route = task && routeStore.getRouteById(task.routeId)
+  const checkpointName = route?.checkpoints?.find(item => item.id === run.checkpointId)?.name ?? run.checkpointId ?? '-'
   return `${taskName} / ${checkpointName}`
 }
 
-function openRun(run: DetectionRun) {
+async function openRun(run: DetectionRun) {
   clearModelResult()
   stopManualDetectionPolling()
   stopManualElapsedTimer()
   manualRunStartedAt.value = null
-  manualResult.value = run
+  try {
+    manualResult.value = await detectionStore.getRun(run.runId)
+    document.querySelector('.detection-page')?.scrollIntoView({block:'start'})
+  } catch { ElMessage.error('获取检测详情失败'); return }
   if (run.status === 'RUNNING') startManualDetectionPolling(run.runId)
 }
 
@@ -658,6 +705,8 @@ async function openRunFromQuery() {
   const rawRunId = route.query.runId
   const runId = Array.isArray(rawRunId) ? rawRunId[0] : rawRunId
   if (!runId) return
+  clearModelResult()
+  stopManualDetectionPolling()
   try {
     const result = runId.startsWith('manual_det_')
       ? await resourcesApi.getManualLocateDetection(runId)
@@ -670,8 +719,11 @@ async function openRunFromQuery() {
 }
 
 onMounted(() => {
-  void loadModels()
-  void detectionStore.loadRuns({ size: 20 })
+  void loadModels().then(()=>{
+    const requested=route.query.modelId
+    if(typeof requested==='string' && algorithmModels.value.some(m=>m.id===requested)) modelId.value=requested
+  })
+  void loadRunPage(0)
 })
 
 watch(() => route.query.runId, () => void openRunFromQuery(), { immediate: true })
@@ -683,7 +735,7 @@ onBeforeUnmount(() => {
 })
 
 watch(modelId, () => {
-  modelItemIds.value = []
+  modelItemIds.value = enabledModelItems.value.map(i=>i.itemId!)
   clearModelResult()
 })
 watch(modelItemIds, clearModelResult)
@@ -693,7 +745,25 @@ watch(sourceMode, (mode) => {
   if (mode === 'ROBOT') void loadRobotImages()
 })
 </script>
+<style scoped src="@/assets/robot-banner.css"></style>
 <style scoped>
+.test-overview{display:flex;gap:40px;align-items:center;border-radius:15px;padding:22px 26px;margin:0 0 16px}
+.test-overview div:first-child{flex:1}
+.test-overview strong{font-size:21px}
+.test-overview p{font-size:13px;color:#dcecff;margin:8px 0 0}
+.test-metric{display:grid;gap:6px;border-left:1px solid #ffffff50;padding:0 32px;color:#dcecff;font-size:14px}
+.test-metric b{font-size:24px;color:white}
+.model-address{color:#546b86;display:block;overflow-wrap:anywhere;margin-bottom:18px}
+.archived-input{display:grid;gap:14px;padding:18px;text-align:center}
+.archived-input .el-image { height: clamp(280px, 45vh, 540px); width: 100%; }
+@media (min-width: 1000px) {
+  .detection-workbench.comparing { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.evidence-title{font-size:13px;color:#4e6987}
+.detection-page .workbench-card{border-radius:15px}
+.detection-page .pane-title,.detection-page .table-title{color:#132e50}
+@media(max-width:890px){.test-metric{display:none}}
+
 .model-items { margin: 16px 0; }
 .model-items .el-checkbox-group { display: grid; }
 .model-response { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; }

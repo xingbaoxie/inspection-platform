@@ -1,3 +1,4 @@
+import { operationRequestId } from '@/utils/operationRequestId'
 import { computed, shallowRef, watch, type Ref } from 'vue'
 import { ApiError, http } from '@/api/http'
 import type { LiveState } from '@/composables/useRobotLive'
@@ -155,15 +156,6 @@ function describeError(error: unknown) {
   const [primary, cleanup] = message.split('; NAV_FAILURE_CLEANUP: ')
   if (cleanup) return `${reasons[primary] || primary} · 自动退出未确认，请先退出导航（${reasons[cleanup] || cleanup}）`
   return reasons[message] || message
-}
-
-function operationRequestId() {
-  // getRandomValues is available on LAN HTTP, where randomUUID may not be.
-  const bytes = crypto.getRandomValues(new Uint8Array(16))
-  bytes[6] = (bytes[6] & 15) | 64
-  bytes[8] = (bytes[8] & 63) | 128
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
 function waitForPoll(signal: AbortSignal) {

@@ -45,7 +45,7 @@ public class AlgorithmModelInference {
   private final Set<String> allowedOrigins;
 
   public AlgorithmModelInference(ObjectMapper json, @Value(
-      "${app.algorithm-models.allowed-origins:${ALGORITHM_MODEL_ALLOWED_ORIGINS:http://192.168.11.92:18093}}") String origins,
+      "${app.algorithm-models.allowed-origins:${ALGORITHM_MODEL_ALLOWED_ORIGINS:http://192.168.50.186:18093}}") String origins,
       @Value("${ALGORITHM_MODEL_LOCAL_ADDRESS:}") String localAddress) throws UnknownHostException {
     this.json = json;
     this.allowedOrigins = new HashSet<>(Arrays.asList(origins.toLowerCase(Locale.ROOT).split("\\s*,\\s*")));
@@ -68,6 +68,39 @@ public class AlgorithmModelInference {
   @PreDestroy
   void close() throws IOException {
     transport.close();
+  }
+
+  public record Health(boolean reachable, String message, String checkedAt) {}
+
+  private URI endpoint(String url) {
+    URI endpoint = URI.create(url);
+    String origin = (endpoint.getScheme() + "://" + endpoint.getRawAuthority()).toLowerCase(Locale.ROOT);
+    if (!allowedOrigins.contains(origin) || endpoint.getHost() == null || endpoint.getUserInfo() != null) {
+      throw ApiException.badRequest("模型服务地址未配置为允许从平台调用");
+    }
+    return endpoint;
+  }
+
+  // FastAPI answers HEAD with 405 and Allow: POST on inference routes. Never upload a photo on a probe.
+  public Health check(String url) {
+    String now = java.time.Instant.now().toString();
+    try {
+      var head = new org.apache.hc.client5.http.classic.methods.HttpHead(endpoint(url));
+      head.setConfig(RequestConfig.custom().setConnectionRequestTimeout(Timeout.ofSeconds(2))
+          .setResponseTimeout(Timeout.ofSeconds(3)).build());
+      return transport.execute(head, response -> {
+        int code = response.getCode();
+        boolean post = Arrays.stream(response.getHeaders("Allow"))
+            .flatMap(header -> Arrays.stream(header.getValue().split(",")))
+            .anyMatch(method -> "POST".equalsIgnoreCase(method.trim()));
+        boolean ok = code == 405 && post || code >= 200 && code < 300;
+        return new Health(ok, ok ? "接口可达" : "HTTP " + code, now);
+      });
+    } catch (ApiException e) {
+      return new Health(false, e.getMessage(), now);
+    } catch (IOException | IllegalArgumentException e) {
+      return new Health(false, "模型接口不可达，请检查地址及网络", now);
+    }
   }
 
   public record ItemResult(String name, boolean thresholdMatched, String message) {}
@@ -96,11 +129,7 @@ public class AlgorithmModelInference {
     if (items.isEmpty() || items.size() != selected.size()) {
       throw ApiException.badRequest("请选择该模型已启用的检测项");
     }
-    URI endpoint = URI.create(configuration.path("fastApiUrl").asText());
-    String origin = (endpoint.getScheme() + "://" + endpoint.getRawAuthority()).toLowerCase(Locale.ROOT);
-    if (!allowedOrigins.contains(origin)) {
-      throw ApiException.badRequest("模型服务地址未配置为允许从平台调用");
-    }
+    URI endpoint = endpoint(configuration.path("fastApiUrl").asText());
     boolean gauge = "/v1/gauge/read".equals(endpoint.getPath());
     if (gauge && items.stream().anyMatch(item -> !Set.of("METER", "METER_READING").contains(item.path("type").asText()))) {
       throw ApiException.badRequest("仪表识别接口仅支持表计检测项");

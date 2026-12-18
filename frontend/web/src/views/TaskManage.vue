@@ -14,7 +14,19 @@
     </PageHeader>
 
     <el-alert v-if="targetId" :title="targetRobot ? '当前设备 · ' + targetRobot.name : '未找到指定机器人，请核对设备编号'" :type="targetRobot ? 'info' : 'warning'" @close="router.replace({query:{...route.query,robotId:undefined}})" />
-    <div class="stats-grid">
+    <el-dialog v-model="progressOpen" title="巡检执行与检测进度" width="min(1160px, 94vw)" destroy-on-close>
+      <template v-if="inspectedTask">
+        <h3>{{inspectedTask.name}}</h3>
+        <div class="preflight" v-if="['CREATED','START_FAILED'].includes(taskStore.statusOf(inspectedTask))">
+          <el-alert :type="startDisabledReason(inspectedTask.id)?'warning':'success'" :closable="false" show-icon
+            :title="startDisabledReason(inspectedTask.id)||'启动检查通过，等待现场人员启动'"/>
+          <el-button :loading="rechecking" icon="Refresh" @click="checkTask(inspectedTask.id)">重新检查</el-button>
+          <el-button v-if="can('route:edit')" @click="router.push('/routes')">路线规划</el-button>
+        </div>
+        <ExecutionReport v-if="inspectedTask.executionId" :execution-id="inspectedTask.executionId" :live="progressOpen"/>
+      </template>
+    </el-dialog>
+    <div class="stats-grid robot-banner">
       <el-card
         v-for="(stat, index) in overviewStats"
         :key="stat.key"
@@ -139,9 +151,12 @@
         </div>
       </template>
       <el-table :data="filteredTasks" size="small">
-        <el-table-column prop="name" label="任务名称" min-width="140">
+        <el-table-column prop="name" label="任务名称" min-width="185">
           <template #default="{ row }">
             <el-link type="primary" @click="router.push(`/tasks/${row.id}`)">{{ row.name }}</el-link>
+            <small v-if="row.executionId && ['CREATED','START_FAILED'].includes(taskStore.statusOf(row))" class="check-hint" :class="{ok:!startDisabledReason(row.id)}">
+              {{startDisabledReason(row.id) || '启动检查通过'}}
+            </small>
           </template>
         </el-table-column>
         <el-table-column label="路线" min-width="120">
@@ -161,6 +176,9 @@
         <el-table-column label="进度" width="160">
           <template #default="{ row }">
             <el-progress :percentage="taskStore.executionFor(row.id)?.progress ?? row.progress" :stroke-width="8" />
+            <el-button v-if="row.executionId" class="inspection-link" link type="primary" @click="checkTask(row.id)">
+              {{ ['CREATED','START_FAILED'].includes(taskStore.statusOf(row))?'启动检查':'检测进度' }}
+            </el-button>
           </template>
         </el-table-column>
         <el-table-column label="创建时间" width="160">
@@ -242,6 +260,7 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { resourcesApi } from '@/api/resources'
+import ExecutionReport from '@/components/ExecutionReport.vue'
 import Map2D from '@/components/Map2D.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import ListPagination from '@/components/ListPagination.vue'
@@ -279,6 +298,17 @@ const robotStore = useRobotStore()
 const locationStore = useRobotLocationStore()
 
 const dialogVisible = ref(false)
+const progressOpen=ref(false)
+const progressId=ref('')
+const rechecking=ref(false)
+const inspectedTask=computed(()=>taskStore.tasks.find(t=>t.id===progressId.value))
+async function checkTask(id:string){
+  progressId.value=id
+  progressOpen.value=true
+  rechecking.value=true
+  try { await taskStore.refreshExecution(id) }
+  finally { rechecking.value=false }
+}
 const form = reactive({ name: '', routeId: '', robotId: 'robot_001' })
 const readyRevision = ref<RouteRevision>()
 const revisionLoading = ref(false)
@@ -530,6 +560,21 @@ function openAgentForTask(taskId: string) {
   router.push({ path: '/agents', query: { taskId } })
 }
 </script>
+<style scoped src="@/assets/robot-banner.css"></style>
+<style scoped>
+.task-page .stats-grid.robot-banner{border-radius:15px;gap:0;padding:10px}
+.task-page .stats-grid.robot-banner .stat-card{background:transparent;border:0;box-shadow:none;border-radius:10px}
+.task-page .stats-grid.robot-banner .stat-card:is(.active,:hover){background:#ffffff1f}
+.robot-banner .overview-stat .label,.robot-banner .overview-stat .trend{color:#d7eaff}
+.robot-banner .overview-stat .value{color:white}
+.robot-banner .overview-stat .stat-icon{color:#a5e3ff;background:#ffffff15}
+.check-hint{display:block;color:#985400;font-size:12px;line-height:1.6;margin-top:6px}
+.check-hint.ok{color:#087251}
+.preflight{display:flex;align-items:center;gap:10px;margin:14px 0;flex-wrap:wrap}
+.preflight .el-alert{flex:1;min-width:230px}
+.preflight .el-button{margin:0}
+.task-page .inspection-link{box-shadow:none;color:#145ec1;margin-top:5px}
+</style>
 
 <style scoped>
 .active-task-card {

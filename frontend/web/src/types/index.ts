@@ -557,7 +557,8 @@ export interface RobotInspectionImage {
 
 export interface DetectionRun extends Omit<ManualDetectionResponse, 'inputImageUrl'> {
   runId: string
-  sourceType: 'LOCAL_UPLOAD' | 'ROBOT_IMAGE' | 'TASK_CHECKPOINT' | 'ROUTE_SNAPSHOT'
+  rawResultJson?: string
+  sourceType: 'MODEL_TEST' | 'LOCAL_UPLOAD' | 'ROBOT_IMAGE' | 'TASK_CHECKPOINT' | 'ROUTE_SNAPSHOT'
   imageId?: string
   taskId?: string
   checkpointId?: string

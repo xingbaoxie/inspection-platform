@@ -1,6 +1,6 @@
 <template>
   <div class="admin-workspace">
-    <PageHeader :title="title" :breadcrumbs="[{ label: '系统管理' }, { label: title }]">
+    <PageHeader :title="title" :breadcrumbs="[{ label: category || '系统管理' }, { label: title }]">
       <template #actions><slot name="actions" /></template>
     </PageHeader>
     <section class="robot-banner overview">
@@ -48,7 +48,25 @@
           <ellipse cx="200" cy="114" rx="60" ry="17" stroke="white" opacity=".7" />
         </g>
         <g fill="url(#admin-glass)" stroke="url(#admin-edge)" stroke-width="2.5" stroke-linejoin="round">
-          <g v-if="icon === 'User'">
+          <g v-if="icon === 'Cpu'">
+            <path
+              v-for="n in 4"
+              :key="n"
+              :d="'M' + (150 + 20 * n) + ' 13v103 M145 ' + (16 + 20 * n) + 'h110'"
+              stroke-width="5"
+              stroke-linecap="round"
+            />
+            <rect x="159" y="23" width="82" height="82" rx="13" fill="#217dd2" />
+            <rect x="168" y="32" width="64" height="64" rx="8" />
+            <path
+              d="M180 79l12-31 12 31m-19-10h14m17-21v31"
+              stroke="white"
+              stroke-width="5"
+              stroke-linecap="round"
+              fill="none"
+            />
+          </g>
+          <g v-else-if="icon === 'User'">
             <path d="M136 97a24 24 0 0 1 48 0ZM216 97a24 24 0 0 1 48 0Z" />
             <circle cx="160" cy="54" r="14" />
             <circle cx="240" cy="54" r="14" />
@@ -86,7 +104,8 @@ defineProps<{
   title: string
   summary: string
   listTitle: string
-  icon: 'User' | 'Lock' | 'Menu'
+  category?: string
+  icon: 'User' | 'Lock' | 'Menu' | 'Cpu'
   ready: boolean
   metrics: { icon: string; label: string; value: number }[]
 }>()

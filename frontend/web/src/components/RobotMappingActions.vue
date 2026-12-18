@@ -40,6 +40,7 @@
 </template>
 
 <script setup lang="ts">
+import { operationRequestId } from '@/utils/operationRequestId'
 import { computed, ref, watch } from 'vue'
 import { ApiError, http } from '@/api/http'
 
@@ -189,7 +190,7 @@ async function submit(kind: MappingKind) {
   const signature = JSON.stringify([kind, params])
   const previous = sessionStorage.getItem(key)
   const pending = previous ? JSON.parse(previous) : null
-  const requestId = pending?.signature === signature ? pending.requestId : crypto.randomUUID()
+  const requestId = pending?.signature === signature ? pending.requestId : operationRequestId()
   sessionStorage.setItem(key, JSON.stringify({ requestId, signature }))
   sending.value = kind
   message.value = ''

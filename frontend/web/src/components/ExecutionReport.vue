@@ -7,6 +7,13 @@
     </div>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <template v-if="report">
+      <div class="inspection-strip">
+        <strong>巡检进度</strong>
+        <span>拍照回传 <b>{{progress.photos}} / {{progress.capture}}</b></span>
+        <span>检测完成 <b>{{progress.done}} / {{progress.plan}}</b></span>
+        <span>检测失败 <b>{{progress.failed}}</b></span>
+        <span>关联告警 <b>{{progress.alarms}}</b></span>
+      </div>
       <p>{{ report.status }} · {{ report.revisionId }} <span v-if="report.reason"> · {{ report.reason }}</span></p>
       <el-table :data="report.points" empty-text="本次路线没有巡检点" size="small">
         <el-table-column label="圈次 / 点位" min-width="140">
@@ -35,6 +42,8 @@
             <template v-for="photo in row.photos" :key="photo.id">
               <div v-for="result in photo.results" :key="result.runId">
                 {{ statusLabel(result.status) }} {{ result.detail }}
+                <router-link v-if="can('detection:manage')" :to="{path:'/detection',query:{runId:result.runId}}">查看识别详情</router-link>
+                <router-link v-if="result.alarms.length && can('page:alarms')" :to="{path:'/alarms',query:{detectionRunId:result.runId}}">查看告警</router-link>
                 <el-button v-if="result.resultImageUrl" link type="primary" @click="preview(result.resultImageUrl)">查看标注图</el-button>
               </div>
             </template>
@@ -66,7 +75,7 @@
   </section>
 </template>
 <script setup lang="ts">
-import { ref, watch, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { http } from '@/api/http'
 import { usePermission } from '@/composables/usePermission'
@@ -89,6 +98,14 @@ function preview(url: string) {
 }
 type Report = {executionId:string; revisionId:string; status:string; reason:string; rows:Row[]; points:Point[]}
 const report = ref<Report>()
+const progress=computed(()=>{
+  const points=report.value?.points ?? []
+  const photos=points.filter(p=>p.action==='拍照并识别'||p.action==='拍照留档')
+  const planned=photos.filter(p=>p.action==='拍照并识别')
+  const count=(status:string)=>planned.filter(p=>p.photos.some(photo=>photo.results.some(r=>r.status===status))).length
+  return {photos:photos.filter(p=>p.photos.length).length,capture:photos.length,plan:planned.length,
+    done:count('SUCCEEDED'),failed:count('FAILED'),alarms:points.reduce((n,p)=>n+alarmMessages(p).length,0)}
+})
 const error = ref('')
 const imageUrl = ref('')
 const showImage = ref(false)
@@ -140,6 +157,11 @@ async function openImage(id:string) {
   } catch { ElMessage.error('读取原图失败') }
 }
 </script>
+<style scoped>
+.inspection-strip{display:flex;align-items:center;flex-wrap:wrap;gap:12px 26px;padding:16px 20px;color:#dbedff;background:linear-gradient(105deg,#102d52,#195996);border-radius:12px;margin:12px 0;font-size:14px}
+.inspection-strip strong,.inspection-strip b{color:white;font-size:16px}
+a{display:inline-block;color:#145fc9;margin:2px 8px 2px 0}
+</style>
 <style scoped>
 summary { cursor:pointer; margin:12px 0 }
 small { color:var(--el-text-color-secondary); display:block }

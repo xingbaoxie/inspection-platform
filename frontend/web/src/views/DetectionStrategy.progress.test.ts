@@ -48,9 +48,12 @@ describe('DetectionStrategy running progress', () => {
     expect(source).toContain('detectionStore.getRun')
   })
 
-  it('can persist robot-image risk rules back to the source checkpoint', () => {
-    expect(source).toContain('保存到检查点')
-    expect(source).toContain('saveCheckpointDetectionConfig')
-    expect(source).toContain('routeStore.updateCheckpoint')
+  it('archives model tests for comparison without changing the route checkpoint', () => {
+    expect(source).toContain("form.append('archive', 'true')")
+    expect(source).toContain('detectionStore.loadRuns')
+    expect(source).toContain('manualResult.rawResultJson')
+    expect(source).toContain('manualResult.inputImageUrl')
+    expect(source).toContain('manualResult.resultImageUrl')
+    expect(source).not.toContain('routeStore.updateCheckpoint')
   })
 })

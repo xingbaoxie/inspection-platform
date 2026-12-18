@@ -11,7 +11,7 @@
 
     <template v-if="currentRoute">
       <section class="route-context" aria-label="当前路线信息">
-        <div class="context-identity">
+        <div class="context-identity robot-banner">
           <span class="context-kicker">路线信息</span>
           <div class="context-title-row">
             <h2>{{ currentRoute.name }}</h2>
@@ -1435,6 +1435,7 @@ onUnmounted(() => {
 onBeforeRouteLeave(() => confirmDiscardChanges())
 </script>
 
+<style scoped src="@/assets/robot-banner.css"></style>
 <style scoped>
 .route-calibration-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .route-calibration-controls span { color: var(--el-text-color-regular); font-size: 12px; }
@@ -2011,6 +2012,11 @@ onBeforeRouteLeave(() => confirmDiscardChanges())
   box-shadow: 0 2px 8px rgba(37, 60, 88, 0.04);
 }
 
+.route-context .context-identity{border-radius:12px}
+.context-identity .context-kicker,.context-identity.robot-banner p{color:#d4ebff}
+.context-identity .context-title-row h2{color:white}
+.context-identity.robot-banner .el-button.is-link{color:#aff1ff;box-shadow:none}
+.route-page .route-context{border-radius:13px}
 .context-identity {
   padding: 13px 18px;
   border-right: 1px solid var(--route-border);

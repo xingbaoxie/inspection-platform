@@ -127,17 +127,20 @@ public class SeedDataInitializer implements ApplicationRunner {
   }
 
   private void demoModel(String key, String name, String type, String label) {
+    if (dataStore.find(DataCategory.ALGORITHM_MODEL, "algorithm_" + key) != null
+        || dataStore.list(DataCategory.ALGORITHM_MODEL).stream().anyMatch(m ->
+            String.valueOf(m.get("fastApiUrl")).endsWith("/v1/" + key + "/read"))) return;
     var item = map("itemId", key, "type", type, "name", label, "displayLabel", label,
         "enabled", true, "prompt", label, "alarmMode", "OFF");
     dataStore.upsert(DataCategory.ALGORITHM_MODEL, map(
         "id", "algorithm_" + key, "name", name,
-        "fastApiUrl", "http://192.168.11.92:18093/v1/" + key + "/read",
+        "fastApiUrl", "http://192.168.50.186:18093/v1/" + key + "/read",
         "items", List.of(item), "createdAt", java.time.Instant.now().toString()));
   }
 
   private void seedBusinessData() {
     ensureSingleRobot();
-    if (demoAccounts && dataStore.list(DataCategory.ALGORITHM_MODEL).isEmpty()) {
+    if (demoAccounts) {
       demoModel("gauge", "仪表盘数据检测", "METER_READING", "表计读数");
       demoModel("lamp", "灯光开关检测", "SWITCH_STATE", "指示灯亮灭");
       demoModel("level", "水位识别", "METER_READING", "水位刻度估读");
