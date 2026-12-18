@@ -66,10 +66,12 @@
             :live-snapshot="liveMap"
             :asset-id="savedMap?.id"
             :live-scan="liveMap ? liveState?.scan : undefined"
-            :route="liveId ? null : displayRoute"
+            :route="displayRoute"
             :robot-position="robotPos"
             :task-progress="taskProgress"
-            :active-target-id="selectedRobot.telemetry?.activeTargetId"
+            :patrol-progress="progress"
+            :execution-error="execution?.lastErrorMessage"
+            :active-target-id="execution?.currentTargetId ?? selectedRobot.telemetry?.activeTargetId"
             :alarm-checkpoint-ids="alarmCheckpointIds"
             :route-abnormal="selectedRobot.telemetry?.patrolState === 'failed'"
           />
@@ -81,7 +83,7 @@
           <span>分辨率：<b>{{ mapResolution }}</b></span>
           <span v-if="liveMap && liveState?.pose">位置：<b>{{ liveState.pose.x.toFixed(2) }}，{{ liveState.pose.y.toFixed(2) }} m · {{ (liveState.pose.yaw * 180 / Math.PI).toFixed(1) }}°</b></span>
           <span v-if="savedMap && !robotTask">底图来源：<b>路线规划</b></span>
-          <span v-else>任务路线：<b>{{ displayRoute?.name ?? '未关联' }}</b></span>
+          <span v-else>任务路线：<b>{{ routeError ? '路线加载失败' : displayRoute?.name ?? '未关联' }}</b></span>
           <span class="sync-state"><i :class="bridgeTone" />{{ liveId && liveUnavailable ? '实时接口中断' : bridgeOnline ? '实时同步' : bridgeInterrupted ? '数据中断' : '等待心跳状态' }}</span>
         </footer>
       </section>
@@ -154,6 +156,8 @@ import { useAuthStore } from '@/stores/auth'
 import RobotRgbPreview from '@/components/RobotRgbPreview.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import RosSlamMonitorMap from '@/components/RosSlamMonitorMap.vue'
+import { usePatrolProgress } from '@/composables/usePatrolProgress'
+import type { Route } from '@/types'
 import { useRobotLive } from '@/composables/useRobotLive'
 import { resourcesApi } from '@/api/resources'
 import { useAlarmStore } from '@/stores/alarm'
@@ -201,10 +205,18 @@ const bridgeTone = computed(() => {
 })
 const bridgeInterrupted = computed(() => heartbeatStatus.value !== undefined && !heartbeatStatus.value.online)
 
+// The current task may be outside the first page loaded by the monitor.
+watch(() => selectedRobot.value?.currentTaskId, id => {
+  if (id && !taskStore.getTaskById(id)) void taskStore.loadOne(id).catch(() => undefined)
+}, { immediate: true })
+
 const robotTask = computed(() => {
   const robot = selectedRobot.value
-  if (!robot?.currentTaskId) return null
-  return taskStore.getTaskById(robot.currentTaskId) ?? null
+  if (!robot) return null
+  if (robot.currentTaskId) return taskStore.getTaskById(robot.currentTaskId) ?? null
+  // Bridge executions can be active before the robot record carries a task ID.
+  return taskStore.tasks.find(task => task.robotId === robot.id &&
+    ['RUNNING', 'PAUSING', 'PAUSED', 'RESUMING', 'CANCELLING'].includes(taskStore.statusOf(task))) ?? null
 })
 
 const taskProgress = computed(() => {
@@ -213,26 +225,37 @@ const taskProgress = computed(() => {
   return Math.round(taskStore.executionFor(task.id)?.progress ?? task.progress)
 })
 
-const displayRoute = computed(() => {
-  const routeId = robotTask.value?.routeId
-  if (routeId) return routeStore.getRouteById(routeId) ?? null
-  return null
-})
+const execution = computed(() => robotTask.value ? taskStore.executionFor(robotTask.value.id) : undefined)
+const progress = usePatrolProgress(execution, () => auth.permissions.includes('robot:manage'))
+const revisionId = computed(() => execution.value?.routeRevisionId ?? robotTask.value?.routeRevisionId)
+const displayRoute = ref<Route | null>(null)
+const routeError = ref(false)
 
 const liveId = computed(() => heartbeatStatus.value?.robotId === selectedRobotId.value &&
   supportsRobotLive(heartbeatStatus.value?.softwareVersion) ? selectedRobotId.value : '')
 const { state: liveState, snapshot: liveMap, unavailable: liveUnavailable } = useRobotLive(liveId)
 const plannedMap = ref<MapAsset>()
 const savedMap = computed(() => liveId.value && !liveMap.value ? plannedMap.value : undefined)
-watch([liveId, () => robotTask.value?.routeId], async ([id, routeId], _, onCleanup) => {
+watch([liveId, () => robotTask.value?.routeId, revisionId], async ([id, routeId, revision], _, onCleanup) => {
+  displayRoute.value = null
+  routeError.value = false
   plannedMap.value = undefined
-  if (!id) return
+  if (!id && !routeId) return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   try {
     if (routeId) {
-      const route = await routeStore.loadOne(routeId)
-      if (cancelled || !route.mapId) return
+      const [base, snapshot] = await Promise.all([
+        routeStore.loadOne(routeId),
+        revision ? resourcesApi.getRouteRevision(revision) : undefined,
+      ])
+      if (cancelled) return
+      const route = snapshot ? {
+        ...base, mapId: snapshot.mapAssetId,
+        executorJson: snapshot.executorJson as unknown as RouteExecutorDocument,
+      } : base
+      displayRoute.value = route
+      if (!id || !route.mapId) return
       const asset = await resourcesApi.getMapAsset(route.mapId)
       if (!cancelled && asset.filesReady !== false) plannedMap.value = asset
       return
@@ -252,7 +275,7 @@ watch([liveId, () => robotTask.value?.routeId], async ([id, routeId], _, onClean
     const matches = maps.filter(map => map.sourceRobotId === id && ids.has(map.id))
     if (matches.length === 1 && matches[0].filesReady !== false) plannedMap.value = matches[0]
   } catch {
-    // 备用底图不可用时仍继续接收实车地图。
+    if (!cancelled && routeId && !displayRoute.value) routeError.value = true
   }
 }, { immediate: true })
 

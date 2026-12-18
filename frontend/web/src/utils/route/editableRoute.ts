@@ -9,12 +9,15 @@ export function createEditableRouteDraft(context?: PlatformRouteContext): Editab
     sourceTemplate: null, requiresConversion: false,
     start: { name: '初始起点', x: 0, y: 0, yaw: 0, publishInitialPose: true, covX: 0.25, covY: 0.25, covYaw: 0.0685 },
     targets: [], keepoutZones: [],
-    route: { id, name: context?.defaultRouteName || '本地巡检路线', goalTimeout: 120, maxRetries: 0, failurePolicy: 'abort', returnToStart: true, loopEnabled: false, loopWait: 600, maxCycles: 0 },
+    route: { id, name: context?.defaultRouteName || '本地巡检路线', goalTimeout: 120, maxRetries: 0, failurePolicy: 'abort', returnToStart: true, returnTravelMode: 'auto', loopEnabled: false, loopWait: 600, maxCycles: 0 },
   }
 }
 
 export function toEditableRouteDraft(document: RouteExecutorDocument, context?: PlatformRouteContext): EditableRouteDraft {
   const draft = createEditableRouteDraft(context)
+  const modes = [document.routes[0]?.return_travel_mode, ...document.targets.map(t => t.travel_mode),
+    ...(document.routes[0]?.guide_points ?? []).map(g => g.travel_mode)]
+  if (modes.some(m => m !== undefined && m !== 'auto' && m !== 'fixed')) throw new Error('路线包含不支持的行驶模式')
   const start = asRecord(document.start_pose)
   const startPose = poseOf(start.pose ?? start.location)
   const covariance = asRecord(start.covariance)
@@ -39,7 +42,7 @@ export function toEditableRouteDraft(document: RouteExecutorDocument, context?: 
     name: typeof firstRoute.name === 'string' && firstRoute.name ? firstRoute.name : draft.route.name,
     goalTimeout: finiteNumber(firstRoute.goal_timeout_sec, 120), maxRetries: finiteNumber(firstRoute.max_retries_per_checkpoint, 0),
     failurePolicy: firstRoute.failure_policy === 'abort_and_return_home' ? 'abort_and_return_home' : 'abort',
-    returnToStart: firstRoute.return_to_start === true, loopEnabled: loop.enabled === true,
+    returnTravelMode: document.routes[0].return_travel_mode ?? 'auto', returnToStart: firstRoute.return_to_start === true, loopEnabled: loop.enabled === true,
     loopWait: finiteNumber(loop.wait_sec, 600), maxCycles: finiteNumber(loop.max_cycles, 0),
   }
   draft.keepoutZones = (document.keepout_zones || []).map((zone): EditableKeepoutZone => ({
@@ -54,5 +57,5 @@ export function toEditableRouteDraft(document: RouteExecutorDocument, context?: 
 
 function toEditableTarget(target: RouteExecutorDocument['targets'][number]): EditableTarget {
   const pose = poseOf(target.pose ?? target.location)
-  return { id: target.id, name: target.name || target.id, ...pose, alarmRules: target.alarm_rules, detectionTemplateId: target.detection_template_id, capturePhoto: target.capture_photo === true, taskDuration: finiteNumber(target.task_duration_sec, 0) }
+  return { travelMode: target.travel_mode ?? 'auto', id: target.id, name: target.name || target.id, ...pose, alarmRules: target.alarm_rules, detectionTemplateId: target.detection_template_id, capturePhoto: target.capture_photo === true, taskDuration: finiteNumber(target.task_duration_sec, 0) }
 }

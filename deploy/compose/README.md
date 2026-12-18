@@ -4,10 +4,10 @@
 
 | 入口 | 用途 | Nginx 允许的来源 |
 | --- | --- | --- |
-| http://192.168.50.186:8080 | 管理页面、API、WebSocket 和检测图片 | 192.168.50.35、192.168.50.186 |
-| http://192.168.50.186:8000/robot-api/ | 设备心跳、任务通信、部署文件、图片上传 | 192.168.50.45 |
+| http://192.168.50.186:8080 | 管理页面、API、WebSocket 和检测图片 | 不限来源 IP |
+| http://192.168.50.186:8000/robot-api/ | 设备心跳、任务通信、部署文件、图片上传 | 不限来源 IP |
 
-HTTP 明文传输，仅在可信局域网使用。客户端换 IP 时先核对 nginx.conf 中对应的 allow 规则。宿主机没有为平台发布 80、443、3306、18081 或 18083。MySQL 连接使用数据库自身的加密机制，Web 和车端无需安装证书。
+HTTP 明文传输，仅在可信局域网使用。小车在同一设备网段内换 IP 时无需修改 Compose。宿主机没有为平台发布 80、443、3306、18081 或 18083。MySQL 连接使用数据库自身的加密机制，Web 和车端无需安装证书。
 
 ## 运维
 
@@ -31,6 +31,10 @@ curl --noproxy '*' -fsS http://192.168.50.186:8080/api/v1/health
 - `/srv/inspection/mysql` 保存数据库，`/srv/inspection/platform/storage` 保存平台文件，`/srv/inspection/bridge` 保存 db/inspection-bridge.db、storage 和上传暂存目录。Bridge 启动前检查数据库和部署包目录。平台与 Bridge 的写入 UID 分别为 10001、10002。
 - 三个 Dockerfile 各用独立构建目录。Web 放入 frontend/web 构建的 dist/，后端放入 Maven 打包的可执行 JAR 并命名为 app.jar，Bridge 放入 integration/robot-bridge/app/ 和改名为 requirements.txt 的 bridge-requirements.txt。使用对应 Dockerfile 在目标架构上构建并设置版本标签。
 - migration/Transfer.java 仅用于本次 H2 至空白 MySQL 的一次性迁移，依赖 V43、现场时区和文件地址。已核验 44 张表、797 行，刷新令牌未导入，Flyway 在目标库独立生成历史。日常更新不要重复导入。
+
+## 车端动态地址
+
+Nginx 使用真实连接地址覆盖 X-Inspection-Peer，Bridge 仅在设备认证和心跳校验成功后记录该地址。禁止向外发布 Bridge 的 18081。后端使用设备映射查询最近 12 秒内的在线心跳，限定 `ROBOT_LAN_PREFIX`（默认 `192.168.50.`，支持 192.168.x. 的 /24）和固定端口 18086。离线、地址不合法或网段不匹配时停止直连，不回退到旧 IP。车端 observer.env 设置 `INSPECTION_ROBOT_PREVIEW_HOST=0.0.0.0`，仅接受心跳目标服务器 IPv4 和回环访问。要求双向直连，不能使用隐藏车端地址的 NAT。设备仍需独占 IP，动态发现无法消除地址冲突。
 
 ## 车端检查
 

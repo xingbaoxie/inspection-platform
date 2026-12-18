@@ -31,6 +31,23 @@ describe('路线 v3 合同', () => {
     expect(changed.targets[1].alarm_rules?.dial.message).toBe('limit 80')
   })
 
+  it('航点和返航模式可独立保存，改回自主时清除旧值', () => {
+    const source = parseRouteDocument(fixture('valid', 'minimal-v3.json')) as RouteExecutorDocumentV3
+    const draft = toEditableRouteDraft(source)
+    draft.targets[0].travelMode = 'fixed'
+    draft.route.returnToStart = true
+    draft.route.returnTravelMode = 'fixed'
+    const saved = mergeManagedRouteFields(source, draft, source.map)
+    const reopened = toEditableRouteDraft(saved)
+    expect(reopened.targets[0].travelMode).toBe('fixed')
+    expect(reopened.route.returnTravelMode).toBe('fixed')
+    reopened.targets[0].travelMode = 'auto'
+    reopened.route.returnToStart = false
+    const cleared = mergeManagedRouteFields(saved, reopened, source.map)
+    expect(cleared.targets[0]).not.toHaveProperty('travel_mode')
+    expect(cleared.routes[0]).not.toHaveProperty('return_travel_mode')
+  })
+
   it('接受共享的合法样本', () => {
     for (const name of ['minimal-v3.json', 'extensions-v3.json', 'keepout-v3.json']) {
       const document = parseRouteDocument(fixture('valid', name)) as RouteExecutorDocumentV3

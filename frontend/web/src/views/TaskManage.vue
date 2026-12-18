@@ -106,7 +106,7 @@
           :disabled="!!startDisabledReason(activeTask.id)"
           :title="startDisabledReason(activeTask.id)"
           @click="openStartOptions(activeTask.id)"
-        >选择启动方式</el-button>
+        >进入启动确认</el-button>
         <el-button v-if="can('task:dispatch') && !activeTask.executionId && activeTask.status === 'CREATED'" type="primary" @click="taskStore.dispatch(activeTask.id)">下发任务</el-button>
         <el-button v-if="can('task:control') && !activeTask.executionId && activeTask.status === 'RUNNING'" @click="taskStore.pause(activeTask.id)">暂停</el-button>
         <el-button v-if="can('task:control') && !activeTask.executionId && activeTask.status === 'PAUSED'" type="primary" @click="taskStore.resume(activeTask.id)">恢复</el-button>
@@ -155,7 +155,7 @@
           <template #default="{ row }">
             <el-link type="primary" @click="router.push(`/tasks/${row.id}`)">{{ row.name }}</el-link>
             <small v-if="row.executionId && ['CREATED','START_FAILED'].includes(taskStore.statusOf(row))" class="check-hint" :class="{ok:!startDisabledReason(row.id)}">
-              {{startDisabledReason(row.id) || '启动检查通过'}}
+              {{startDisabledReason(row.id) || (taskStore.eligibilityFor(row.id)?.navigationPreparation ? '可自动准备导航和定位' : '启动检查通过')}}
             </small>
           </template>
         </el-table-column>
@@ -515,6 +515,9 @@ function startDisabledReason(taskId: string) {
   if (!eligibility) return '正在核验启动条件'
   if (!eligibility.supportsRemoteImmediateStart && !eligibility.supportsLocalConfirmStart) {
     return '机器人不支持远程立即启动或本地确认启动'
+  }
+  if (eligibility.navigationPreparation && can('task:start-remote')) {
+    return can('robot:manage') && can('route:edit') ? '' : '自动准备需要机器人管理和路线编辑权限'
   }
   return eligibility.eligible ? '' : eligibility.ineligibleReason || '启动条件未满足'
 }

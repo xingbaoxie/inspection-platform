@@ -16,7 +16,7 @@ class RobotConnectionControllerTests {
   private final RobotBridgeIdMapper ids = mock(RobotBridgeIdMapper.class);
   private final UserEntity operator = mock(UserEntity.class);
   private final RobotConnectionController controller = new RobotConnectionController(
-      current, permissions, ids, "unit", "http://user:secret@robot.local:18086/preview.jpg?key=hidden");
+      current, permissions, ids, "unit", new RobotEndpoint(null, ids, "", "http://user:secret@robot.local:18086/preview.jpg?key=hidden"));
 
   @Test
   void onlyReturnsMappedIdentityAndHostOfConfiguredDevice() {

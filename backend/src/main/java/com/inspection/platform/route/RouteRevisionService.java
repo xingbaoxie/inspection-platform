@@ -72,6 +72,7 @@ public class RouteRevisionService {
     Map<String, Object> normalizedMap = objectMapper.convertValue(document, new TypeReference<Map<String, Object>>() {});
     RouteExecutorSupport.validate(normalizedMap);
     List<RouteDocumentValidator.ValidationIssue> issues = documentValidator.validate(document);
+    documentValidator.validateGuideMap(document, mapId, mapAssetService, issues);
     if (!issues.isEmpty()) {
       throw ApiException.badRequest("路线参数校验失败: " + issues.get(0).jsonPointer() + " " + issues.get(0).message());
     }
@@ -193,6 +194,7 @@ public class RouteRevisionService {
     JsonNode normalized = executorJson == null ? objectMapper.nullNode() : executorJson.deepCopy();
     if (normalized instanceof ObjectNode document) document.set("map", mergeMapIdentity(document.get("map"), mapIdentity(mapAsset)));
     List<RouteDocumentValidator.ValidationIssue> issues = new ArrayList<>(documentValidator.validate(normalized));
+    documentValidator.validateGuideMap(normalized, mapId, mapAssetService, issues);
     if (normalized.path("targets").isArray() && normalized.path("targets").isEmpty()) {
       issues.add(new RouteDocumentValidator.ValidationIssue("EMPTY_TARGETS", "/targets", "路线未包含巡检点，发布后不会执行巡检", "WARNING"));
     }

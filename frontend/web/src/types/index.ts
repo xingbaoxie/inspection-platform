@@ -433,6 +433,15 @@ export interface TaskExecutionControl {
 }
 
 export interface TaskStartEligibility extends TaskExecution {
+  returnToStart?: boolean
+  navigationPreparation?: {
+    mapAssetId: string
+    deploymentId: string
+    stageMap: boolean
+    loadMap: boolean
+    keepout: boolean
+    sessionId: string
+  }
   eligible: boolean
   ineligibleReason?: string | null
   supportsRemoteImmediateStart: boolean

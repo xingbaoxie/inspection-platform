@@ -496,7 +496,7 @@ const operations = useRobotRead(liveId, 4000, (key, signal) =>
 const { value: op, error: opError, updated: opTime } = operations
 const identity = useRobotRead(
   computed(() => (tab.value === tabs[1] && role.value === 'ADMIN' ? liveId.value : '')),
-  0,
+  5000,
   (key, signal) => http.get<{ host?: string; deviceId: string }>(base(key) + '/connection', { signal })
 )
 const { value: connection, error: connectionError } = identity

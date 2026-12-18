@@ -124,12 +124,12 @@ services:
       APP_ROBOT_ID: robot_001
       APP_ROBOT_BRIDGE_ID_ROBOT_001: rosorin-88
       APP_ROBOT_PREVIEW_ROBOT_ID: robot_001
-      APP_ROBOT_PREVIEW_URL: http://192.168.50.45:18086/preview.jpg
+      APP_ROBOT_DISCOVERY_PREFIX: "${ROBOT_LAN_PREFIX:-192.168.50.}"
       ROBOT_BRIDGE_BASE_URL: http://bridge:18081
       APP_SMS_MODE: "off"
       CORS_ALLOWED_ORIGINS: http://192.168.50.186:8080
       INSPECTION_STORAGE_ROOT: /data/storage
-      NO_PROXY: bridge,mysql,localhost,127.0.0.1,192.168.50.45,192.168.50.186
+      NO_PROXY: bridge,mysql,localhost,127.0.0.1,192.168.50.186
     volumes:
       - ${CONFIG_DIR:-/etc/inspection}/application.yml:/config/application.yml:ro
       - /srv/inspection/platform:/data

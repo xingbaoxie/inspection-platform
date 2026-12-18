@@ -124,9 +124,11 @@ class PlatformStub:
         self.thread.join(timeout=2)
 
 
-def request(base_url, method, path, body=None, token=""):
+def request(base_url, method, path, body=None, token="", peer=None):
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json"} if data is not None else {}
+    if peer:
+        headers["X-Inspection-Peer"] = peer
     if token:
         headers["Authorization"] = f"Bearer {token}"
     item = urllib.request.Request(base_url + path, data=data, headers=headers, method=method)
@@ -256,6 +258,15 @@ def run_smoke(base_url, store, platform) -> None:
     }
     status, reply = request(base_url, "POST", "/robot-api/v1/heartbeat", heartbeat, "token-placeholder")
     assert status == 200 and reply["command"] is None
+    for peer in ("192.168.50.71", "192.168.50.72"):
+        assert request(base_url, "POST", "/robot-api/v1/heartbeat",
+                       {**heartbeat, "observedIp": "127.0.0.1"}, "token-placeholder", peer)[0] == 200
+        assert request(base_url, "POST", "/robot-api/v1/heartbeat", heartbeat, "bad", "192.168.50.73")[0] == 401
+        assert request(base_url, "GET", "/bridge/v1/robots/robot-001", token="admin-placeholder")[1]["observedIp"] == peer
+    with store.db() as db:
+        db.execute("UPDATE robots SET last_seen=? WHERE robot_id=?", ("2000-01-01T00:00:00+00:00", "robot-001"))
+    offline = request(base_url, "GET", "/bridge/v1/robots/robot-001", token="admin-placeholder")[1]
+    assert not offline["online"] and not offline["observedIp"]
     gps_heartbeat = {
         **heartbeat,
         "state": "running",

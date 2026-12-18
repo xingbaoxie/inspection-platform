@@ -22,6 +22,8 @@ export function mergeManagedRouteFields(
     delete original.detection_snapshot
     delete original.detection_template_id
     delete original.alarm_rules
+    delete original.travel_mode
+    if (item.travelMode === 'fixed') original.travel_mode = 'fixed'
     return {
       ...original,
       ...(item.capturePhoto && item.detectionTemplateId && item.alarmRules && Object.keys(item.alarmRules).length ? { alarm_rules: item.alarmRules } : {}),
@@ -36,6 +38,8 @@ export function mergeManagedRouteFields(
     loop: { ...(((Array.isArray(base.routes) ? base.routes[0] : {}) || {}).loop || {}), enabled: editable.route.loopEnabled, wait_sec: editable.route.loopWait, max_cycles: editable.route.maxCycles },
     goal_timeout_sec: editable.route.goalTimeout, max_retries_per_checkpoint: editable.route.maxRetries, failure_policy: editable.route.failurePolicy,
   }
+  if (editable.route.returnToStart && editable.route.returnTravelMode === 'fixed') route.return_travel_mode = 'fixed'
+  else delete route.return_travel_mode
   return {
     ...base, version: 3, frame_id: 'map', map: { ...(base.map || {}), ...mapAsset }, active_route_id: editable.route.id,
     start_pose: {

@@ -41,6 +41,13 @@ public class RobotBridgeHeartbeatClient {
     return robots.stream().filter(String.class::isInstance).map(String.class::cast).filter(StringUtils::hasText).distinct().toList();
   }
 
+  String onlineAddress(String robotId) {
+    var body = get("/bridge/v1/robots/" + robotId);
+    if (!robotId.equals(body.get("robotId")) || !Boolean.TRUE.equals(body.get("configured"))
+        || !Boolean.TRUE.equals(body.get("online"))) return "";
+    return body.get("observedIp") instanceof String ip ? ip : "";
+  }
+
   public BridgeRobotSnapshot robot(String robotId) {
     Map<String, Object> body = get("/bridge/v1/robots/" + robotId);
     if (!robotId.equals(text(body.get("robotId")))) throw new BridgeRobotClientException(BridgeRobotClientException.Reason.INVALID_PAYLOAD);

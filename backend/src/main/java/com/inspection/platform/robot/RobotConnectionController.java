@@ -21,16 +21,16 @@ public class RobotConnectionController {
   private final PermissionService permissions;
   private final RobotBridgeIdMapper ids;
   private final String robotId;
-  private final String previewUrl;
+  private final RobotEndpoint endpoint;
 
   public RobotConnectionController(CurrentUser user, PermissionService permissions, RobotBridgeIdMapper ids,
       @Value("${app.robot.preview-robot-id:}") String robotId,
-      @Value("${app.robot.preview-url:}") String previewUrl) {
+      RobotEndpoint endpoint) {
     this.user = user;
     this.permissions = permissions;
     this.ids = ids;
     this.robotId = robotId;
-    this.previewUrl = previewUrl;
+    this.endpoint = endpoint;
   }
 
   @GetMapping("/api/v1/robots/{id}/connection")
@@ -42,7 +42,7 @@ public class RobotConnectionController {
     // Never return URL credentials, query parameters or the operations token.
     String host;
     try {
-      host = URI.create(previewUrl).getHost();
+      host = URI.create(endpoint.url(id)).getHost();
     } catch (IllegalArgumentException e) {
       host = null;
     }

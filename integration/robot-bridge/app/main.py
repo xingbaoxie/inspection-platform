@@ -481,7 +481,7 @@ def create_app() -> FastAPI:
         robot = robot or {}
         try:
             last_seen = datetime.fromisoformat(str(robot.get("last_seen") or ""))
-            online = (datetime.now(timezone.utc) - last_seen).total_seconds() <= 12
+            online = 0 <= (datetime.now(timezone.utc) - last_seen).total_seconds() <= 12
         except ValueError:
             online = False
         status = json.loads(robot.get("status_json") or "{}")
@@ -492,6 +492,7 @@ def create_app() -> FastAPI:
             "robotId": robot_id, "configured": robot_id in robot_tokens, "online": online,
             "bootId": robot.get("boot_id", ""), "state": robot.get("state", "offline"),
             "lastSeen": robot.get("last_seen", ""),
+            "observedIp": status.get("observedIp", "") if online else "",
             "acceptedEventSequence": int(robot.get("last_event_sequence", 0)),
             "protocolVersion": status.get("protocolVersion", ""),
             "executionId": status.get("executionId", status.get("activeExecutionId")),
@@ -553,6 +554,8 @@ def create_app() -> FastAPI:
                     "event=local_confirm_protocol_reported robot_id=%s protocol_version=%s compatible=false",
                     robot_id, capabilities["localConfirmProtocolVersion"],
                 )
+        # Only the private Nginx upstream sets this header. Ignore any payload claim.
+        body["observedIp"] = request.headers.get("x-inspection-peer", "")
         store.upsert_robot(robot_id, body)
         command = None
         if robot_id not in read_only_robots and body.get("acceptCommands", True) is True:

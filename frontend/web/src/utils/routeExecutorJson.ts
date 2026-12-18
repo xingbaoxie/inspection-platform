@@ -6,7 +6,7 @@ export type RouteExecutorTarget = EditableTarget
 export interface RouteFormState {
   startName: string; startX: number; startY: number; startYaw: number; publishInitialPose: boolean; covX: number; covY: number; covYaw: number
   routeId: string; activeRouteId: string; routeName: string; goalTimeout: number; maxRetries: number
-  failurePolicy: 'abort_and_return_home' | 'abort'; returnToStart: boolean; loopEnabled: boolean; loopWait: number; maxCycles: number
+  failurePolicy: 'abort_and_return_home' | 'abort'; returnToStart: boolean; returnTravelMode?: 'auto' | 'fixed'; loopEnabled: boolean; loopWait: number; maxCycles: number
 }
 
 export function createDefaultRouteForm(routeId = 'route_patrol_001', routeName?: string): RouteFormState {
@@ -30,7 +30,7 @@ export function draftFromForm(
     sourceTemplate, requiresConversion: sourceTemplate?.version === 2,
     start: { name: form.startName, x: form.startX, y: form.startY, yaw: form.startYaw, publishInitialPose: form.publishInitialPose, covX: form.covX, covY: form.covY, covYaw: form.covYaw },
     targets, keepoutZones,
-    route: { id: form.routeId, name: form.routeName, goalTimeout: form.goalTimeout, maxRetries: form.maxRetries, failurePolicy: form.failurePolicy, returnToStart: form.returnToStart, loopEnabled: form.loopEnabled, loopWait: form.loopWait, maxCycles: form.maxCycles },
+    route: { id: form.routeId, name: form.routeName, goalTimeout: form.goalTimeout, maxRetries: form.maxRetries, failurePolicy: form.failurePolicy, returnToStart: form.returnToStart, returnTravelMode: form.returnTravelMode, loopEnabled: form.loopEnabled, loopWait: form.loopWait, maxCycles: form.maxCycles },
   }
 }
 
@@ -65,6 +65,6 @@ export function downloadRouteJson(doc: RouteExecutorDocument, filename?: string)
 function formFromDraft(draft: EditableRouteDraft): RouteFormState {
   return {
     startName: draft.start.name, startX: draft.start.x, startY: draft.start.y, startYaw: draft.start.yaw, publishInitialPose: draft.start.publishInitialPose, covX: draft.start.covX, covY: draft.start.covY, covYaw: draft.start.covYaw,
-    routeId: draft.route.id, activeRouteId: draft.route.id, routeName: draft.route.name, goalTimeout: draft.route.goalTimeout, maxRetries: draft.route.maxRetries, failurePolicy: draft.route.failurePolicy, returnToStart: draft.route.returnToStart, loopEnabled: draft.route.loopEnabled, loopWait: draft.route.loopWait, maxCycles: draft.route.maxCycles,
+    routeId: draft.route.id, activeRouteId: draft.route.id, routeName: draft.route.name, goalTimeout: draft.route.goalTimeout, maxRetries: draft.route.maxRetries, failurePolicy: draft.route.failurePolicy, returnToStart: draft.route.returnToStart, returnTravelMode: draft.route.returnTravelMode, loopEnabled: draft.route.loopEnabled, loopWait: draft.route.loopWait, maxCycles: draft.route.maxCycles,
   }
 }

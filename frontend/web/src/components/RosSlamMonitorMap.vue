@@ -27,11 +27,12 @@
       <strong v-else>图例</strong>
       <span><i class="robot-symbol" />机器人位置及朝向</span>
       <span v-if="liveSnapshot">橙色点 · 当前激光回波</span>
-      <span v-if="!liveSnapshot"><i class="line completed" />已完成路线</span>
-      <span v-if="!liveSnapshot"><i class="line active" />正在执行路线</span>
-      <span v-if="!liveSnapshot"><i class="line pending" />待执行路线</span>
-      <span v-if="!liveSnapshot"><i class="line abnormal" />阻塞 / 告警路线</span>
-      <span v-if="!liveSnapshot"><i class="zone" />禁行区</span>
+      <span v-if="executorDoc"><i class="line completed" />已完成路线</span>
+      <span v-if="executorDoc"><i class="line active" />正在执行路线</span>
+      <span v-if="executorDoc"><i class="line pending" />待执行路线</span>
+      <span v-if="executorDoc"><i class="line abnormal" />阻塞 / 告警路线</span>
+      <span v-if="plan?.segments.some(segment => segment.guide)"><i class="guide-symbol" />引导点 G · 红色表示异常</span>
+      <span v-if="executorDoc"><i class="zone" />禁行区</span>
     </div>
 
     <div v-if="mapReady && !compact" class="map-scale">滚轮缩放 · 拖拽平移</div>
@@ -41,7 +42,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import type { LatLng, Route } from '@/types'
-import type { RouteExecutorDocument, RosMapState, RouteMapSnapshot, RouteTarget } from '@/types/routeExecutor'
+import type { RouteExecutorDocument, RosMapState, RouteMapSnapshot } from '@/types/routeExecutor'
 import {
   createDefaultMapState,
   decodeMapSnapshot,
@@ -52,6 +53,7 @@ import {
   rebuildMapBitmap,
   rosCoordFromLatLng,
 } from '@/utils/rosMap'
+import { monitorPlan, type PatrolProgress, type SegmentState } from '@/utils/route/monitorPlan'
 import { fetchMapAssetFiles } from '@/utils/mapAsset'
 
 const props = withDefaults(defineProps<{
@@ -64,6 +66,8 @@ const props = withDefaults(defineProps<{
   activeTargetId?: string | null
   alarmCheckpointIds?: string[]
   routeAbnormal?: boolean
+  patrolProgress?: PatrolProgress
+  executionError?: string | null
   collapsibleLegend?: boolean
   compact?: boolean
 }>(), {
@@ -91,6 +95,8 @@ let mapLoadVersion = 0
 const mapReady = computed(() => Boolean(map.width && map.height && map.pixels))
 const mapLoading = ref(false)
 const executorDoc = computed(() => props.route?.executorJson ?? null)
+
+const plan = computed(() => executorDoc.value ? monitorPlan(executorDoc.value, props) : null)
 
 function fitToScreen() {
   const wrap = wrapRef.value
@@ -174,13 +180,6 @@ async function loadMapFromRoute(route: Route | null | undefined) {
   loadMapFromDoc(route?.executorJson)
 }
 
-function orderedTargets(doc: RouteExecutorDocument): RouteTarget[] {
-  const route = doc.routes.find(item => item.id === doc.active_route_id) ?? doc.routes[0]
-  if (!route?.target_ids?.length) return doc.targets
-  const byId = new Map(doc.targets.map(target => [target.id, target]))
-  return route.target_ids.map(id => byId.get(id)).filter((target): target is RouteTarget => Boolean(target))
-}
-
 function drawKeepoutZones(ctx: CanvasRenderingContext2D, doc: RouteExecutorDocument) {
   for (const keepout of doc.keepout_zones ?? []) {
     if (!keepout.enabled || keepout.polygon.length < 3) continue
@@ -202,25 +201,11 @@ function drawKeepoutZones(ctx: CanvasRenderingContext2D, doc: RouteExecutorDocum
   }
 }
 
-function segmentState(target: RouteTarget, index: number, targetCount: number) {
-  if (props.alarmCheckpointIds.includes(target.id)) return 'abnormal'
-  const activeIndex = props.activeTargetId
-    ? orderedTargets(executorDoc.value!).findIndex(item => item.id === props.activeTargetId)
-    : -1
-  const completedCount = activeIndex >= 0
-    ? activeIndex
-    : Math.floor(Math.max(0, Math.min(props.taskProgress, 100)) / 100 * targetCount)
-  const executingIndex = activeIndex >= 0 ? activeIndex : Math.min(completedCount, targetCount - 1)
-  if (index < completedCount) return 'completed'
-  if (index === executingIndex) return props.routeAbnormal ? 'abnormal' : 'active'
-  return 'pending'
-}
-
 function strokeRouteSegment(
   ctx: CanvasRenderingContext2D,
   from: { x: number; y: number },
   to: { x: number; y: number },
-  state: ReturnType<typeof segmentState>,
+  state: SegmentState,
 ) {
   const styles = {
     completed: { color: '#79a8b5', width: 3, dash: [] as number[] },
@@ -246,35 +231,40 @@ function strokeRouteSegment(
   ctx.restore()
 }
 
-function drawRoute(ctx: CanvasRenderingContext2D, doc: RouteExecutorDocument) {
-  const start = doc.start_pose?.pose
-  const targets = orderedTargets(doc)
-  if (!start || !targets.length) return
-
-  let previous = mapToPixel(map, start.x, start.y)
-  targets.forEach((target, index) => {
-    const current = mapToPixel(map, target.pose.x, target.pose.y)
-    strokeRouteSegment(ctx, previous, current, segmentState(target, index, targets.length))
-    previous = current
-  })
-
-  const route = doc.routes.find(item => item.id === doc.active_route_id) ?? doc.routes[0]
-  if (route?.return_to_start) {
-    const target = targets.at(-1)
-    if (target) {
-      strokeRouteSegment(
-        ctx,
-        mapToPixel(map, target.pose.x, target.pose.y),
-        mapToPixel(map, start.x, start.y),
-        props.taskProgress >= 100 ? 'completed' : 'pending',
-      )
-    }
+function drawRoute(ctx: CanvasRenderingContext2D) {
+  if (!plan.value) return
+  const { start, targets, segments } = plan.value
+  for (const { from, to, state } of segments) {
+    strokeRouteSegment(ctx, mapToPixel(map, from.x, from.y), mapToPixel(map, to.x, to.y), state)
+  }
+  for (const { to, guide, state } of segments) {
+    if (!guide) continue
+    const point = mapToPixel(map, to.x, to.y)
+    ctx.save()
+    ctx.translate(point.x, point.y)
+    ctx.scale(1 / view.scale, 1 / view.scale)
+    ctx.fillStyle = state === 'abnormal' ? '#d92d20' : '#7436c9'
+    ctx.strokeStyle = '#fff'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.moveTo(0, -8)
+    ctx.lineTo(8, 0)
+    ctx.lineTo(0, 8)
+    ctx.lineTo(-8, 0)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.font = 'bold 12px sans-serif'
+    ctx.textAlign = 'center'
+    ctx.lineWidth = 3
+    ctx.strokeText('G' + guide, 0, -11)
+    ctx.fillText('G' + guide, 0, -11)
+    ctx.restore()
   }
 
   drawWaypoint(ctx, start.x, start.y, 'start', 'S', '起点')
   targets.forEach((target, index) => {
-    const isEnd = index === targets.length - 1
-    drawWaypoint(ctx, target.pose.x, target.pose.y, isEnd ? 'end' : 'target', String(index + 1), target.name)
+    drawWaypoint(ctx, target.pose.x, target.pose.y, 'target', String(index + 1), target.name)
     if (props.alarmCheckpointIds.includes(target.id)) drawAlarm(ctx, target.pose.x, target.pose.y)
   })
 }
@@ -283,12 +273,12 @@ function drawWaypoint(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  kind: 'start' | 'target' | 'end',
+  kind: 'start' | 'target',
   label: string,
   name: string,
 ) {
   const point = mapToPixel(map, x, y)
-  const colors = { start: '#2da76f', target: '#2f80ed', end: '#f04438' }
+  const colors = { start: '#2da76f', target: '#2f80ed' }
   ctx.save()
   ctx.fillStyle = '#fff'
   ctx.strokeStyle = colors[kind]
@@ -407,7 +397,7 @@ function render() {
   const doc = executorDoc.value
   if (doc) {
     drawKeepoutZones(ctx, doc)
-    drawRoute(ctx, doc)
+    drawRoute(ctx)
   }
   if (props.liveScan?.length) {
     ctx.fillStyle = '#c04b22'
@@ -505,7 +495,7 @@ watch([mapSourceKey, () => props.liveSnapshot], (_, previous) => {
 watch(() => props.liveSnapshot, () => cancelPointer())
 watch(() => props.route?.executorJson, draw, { deep: true })
 watch(
-  () => [props.liveScan, props.robotPosition, props.taskProgress, props.activeTargetId, props.alarmCheckpointIds, props.routeAbnormal, props.compact],
+  () => [props.liveScan, props.robotPosition, props.taskProgress, props.activeTargetId, props.alarmCheckpointIds, props.routeAbnormal, props.patrolProgress, props.executionError, props.compact],
   draw,
   { deep: true },
 )
@@ -525,6 +515,12 @@ defineExpose({ recenter })
 </script>
 
 <style scoped>
+.guide-symbol {
+  width: 9px;
+  height: 9px;
+  background: #7436c9;
+  transform: rotate(45deg);
+}
 .ros-monitor-map {
   position: relative;
   width: 100%;

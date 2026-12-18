@@ -64,26 +64,33 @@
             <el-descriptions-item label="路线哈希">{{ shortHash(execution.routeContentSha256) }}</el-descriptions-item>
             <el-descriptions-item label="地图哈希">{{ shortHash(execution.mapImageSha256) }}</el-descriptions-item>
           </el-descriptions>
+          <el-alert v-if="progress && execution?.status === 'RUNNING'" :closable="false" show-icon
+            :title="progress.guideNumber ? (progress.returning ? '返航中' : '巡检中') + ' · 前往 G' + progress.guideNumber + ' ' + (progress.guideName || '') : progress.returning ? '正在返回路线起点 · 等待停车和到位确认' : '巡检中 · 已完成 ' + progress.completed + ' / ' + progress.total + ' 个巡检点'" />
           <section v-if="startable" class="start-control-panel" aria-labelledby="start-control-title">
             <div class="start-control-head">
               <div>
                 <h3 id="start-control-title">启动控制</h3>
-                <p>选择启动方式后，平台会持续显示 Bridge 入队、机器人回传与真实运行状态。</p>
+                <p>按任务绑定的路线版本执行，定位复核通过后车辆将自动出发。</p>
               </div>
               <el-tag :type="eligibility?.eligible ? 'success' : 'warning'">
-                {{ eligibility?.eligible ? '启动条件已满足' : eligibility ? '启动条件未满足' : '正在核验启动条件' }}
+                {{ preparing || (eligibility?.navigationPreparation ? '待自动准备' : eligibility?.eligible ? '启动条件已满足' : eligibility ? '启动条件未满足' : '正在核验启动条件') }}
               </el-tag>
             </div>
+            <el-alert v-if="preparing" show-icon type="info" :closable="false" :title="preparing">
+              请保持本页可见。取消后不会下发巡检，已提交的导航或定位操作仍可能完成。
+              <el-button size="small" @click="cancelPreparation">取消启动</el-button>
+            </el-alert>
+            <el-alert v-else-if="preparationError" show-icon type="warning" :closable="false" :title="preparationError" />
             <div class="start-mode-grid">
               <div class="start-mode-column">
                 <div class="start-mode-title">
                   <el-icon><VideoPlay /></el-icon>
-                  <strong>远程立即启动</strong>
+                  <strong>自动准备与巡检</strong>
                   <el-tag size="small" :type="remoteModeEligible ? 'success' : 'info'">
                     {{ remoteModeEligible ? '当前可用' : '当前不可用' }}
                   </el-tag>
                 </div>
-                <p>校验通过后立即向机器人下发 START，机器人可能随即开始移动。</p>
+                <p>{{ eligibility?.navigationPreparation ? '请将小车置于起点 0.6 米内并保持静止。' : '复用已确认的导航与定位。' }}{{ returnHint }}</p>
                 <span class="start-mode-reason" :class="{ ready: !remoteStartDisabledReason }">
                   {{ remoteStartDisabledReason || '当前账号和机器人均允许远程启动' }}
                 </span>
@@ -95,7 +102,7 @@
                   @click="confirmRemoteStart"
                 >
                   <el-icon><VideoPlay /></el-icon>
-                  远程立即启动
+                  一键启动巡检
                 </el-button>
               </div>
               <div class="start-mode-column local-confirm-column">
@@ -247,6 +254,8 @@
               :route="taskRoutePreview"
               :robot-position="robotPos"
               :task-progress="execution?.progress ?? task.progress"
+              :patrol-progress="progress"
+              :execution-error="execution?.lastErrorMessage"
               :active-target-id="execution?.currentTargetId"
               :alarm-checkpoint-ids="alarmCheckpointIds"
               :route-abnormal="['FAILED', 'ESTOPPED', 'START_FAILED'].includes(taskStore.statusOf(task))"
@@ -271,7 +280,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onDeactivated, onUnmounted, ref, watch } from 'vue'
+import { usePatrolProgress } from '@/composables/usePatrolProgress'
+import { preparePatrol } from '@/utils/patrolPreparation'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Pointer, VideoPlay } from '@element-plus/icons-vue'
@@ -414,7 +425,10 @@ const supportsLocalStart = computed(() =>
   eligibility.value?.supportsLocalConfirmStart ?? robot.value?.supportsLocalConfirmStart ?? false)
 const supportsRemoteStart = computed(() =>
   eligibility.value?.supportsRemoteImmediateStart ?? robot.value?.supportsRemoteImmediateStart ?? true)
-const remoteModeEligible = computed(() => eligibility.value?.remoteImmediateStartEligible ?? false)
+const remoteModeEligible = computed(() => !remoteStartDisabledReason.value)
+const returnHint = computed(() => eligibility.value?.returnToStart === true
+  ? '巡检后自动返回起点并对齐路线起始朝向。'
+  : eligibility.value?.returnToStart === false ? '本路线未启用自动返航。' : '')
 const localModeEligible = computed(() => eligibility.value?.localConfirmStartEligible ?? false)
 const canPause = computed(() => !!execution.value && can('task:control') && executionStatus.value === 'RUNNING')
 const canResume = computed(() => !!execution.value && can('task:control') && executionStatus.value === 'PAUSED')
@@ -520,6 +534,8 @@ function startDisabledReason(mode: 'REMOTE_IMMEDIATE' | 'LOCAL_CONFIRM') {
     return eligibility.value.localConfirmStartIneligibleReason || '本地确认启动条件未满足'
   }
   if (mode === 'REMOTE_IMMEDIATE' && !eligibility.value.remoteImmediateStartEligible) {
+    if (eligibility.value.navigationPreparation && supportsRemoteStart.value)
+      return can('robot:manage') && can('route:edit') ? '' : '自动准备需要机器人管理和路线编辑权限'
     return eligibility.value.remoteImmediateStartIneligibleReason || '远程立即启动条件未满足'
   }
   if (mode === 'LOCAL_CONFIRM' && !supportsLocalStart.value) return '本地确认有效能力未启用'
@@ -553,12 +569,53 @@ async function startInspection(startMode: 'REMOTE_IMMEDIATE' | 'LOCAL_CONFIRM') 
   }
 }
 
-function confirmRemoteStart() {
-  ElMessageBox.confirm(
-    '机器人将在任务校验成功后立即开始移动。请确认现场无人、通道无障碍且急停状态正常。',
-    '确认远程立即启动',
-    { type: 'warning', confirmButtonText: '确认启动', cancelButtonText: '取消' },
-  ).then(() => startInspection('REMOTE_IMMEDIATE')).catch(() => {})
+const progress = usePatrolProgress(execution, () => can('robot:manage'))
+
+const preparing = ref('')
+const preparationError = ref('')
+let pending: AbortController | undefined
+function cancelPreparation() { pending?.abort() }
+onDeactivated(cancelPreparation)
+onUnmounted(cancelPreparation)
+watch(taskId, () => { cancelPreparation(); preparationError.value = '' })
+
+async function confirmRemoteStart() {
+  const initial = eligibility.value
+  if (!initial || initial.taskId !== taskId.value || remoteStartDisabledReason.value || startBusy.value) return
+  const controller = new AbortController()
+  pending = controller
+  startBusy.value = true
+  preparationError.value = ''
+  const hidden = () => { if (document.hidden) controller.abort() }
+  document.addEventListener('visibilitychange', hidden)
+  let timeout: number | undefined
+  let timedOut = false
+  try {
+    const confirmed = await ElMessageBox.confirm(
+      `确认后将自动准备导航和定位，检查通过即开始移动。${returnHint.value}请确认路线及返程通道无人、无障碍，现场可随时急停。`,
+      '确认一键启动巡检', { type: 'warning', confirmButtonText: '确认启动', cancelButtonText: '取消' },
+    ).catch(() => false)
+    if (!confirmed || controller.signal.aborted) return
+    timeout = window.setTimeout(() => { timedOut = true; controller.abort() }, 135000)
+    await preparePatrol(initial, controller.signal, text => { preparing.value = text })
+    if (controller.signal.aborted || document.hidden || taskId.value !== initial.taskId ||
+        execution.value?.executionId !== initial.executionId || !startable.value) throw new Error('执行状态已变更')
+  } catch (err) {
+    if (taskId.value === initial.taskId) {
+      const reason = timedOut ? '准备超时' : controller.signal.aborted ? '已取消启动'
+        : err instanceof Error ? err.message : '准备失败'
+      preparationError.value = reason + '。本次未下发巡检，请核对现场，必要时在路线规划中手动定位。'
+      void taskStore.refreshExecution(initial.taskId)
+    }
+    return
+  } finally {
+    window.clearTimeout(timeout)
+    document.removeEventListener('visibilitychange', hidden)
+    preparing.value = ''
+    pending = undefined
+    startBusy.value = false
+  }
+  await startInspection('REMOTE_IMMEDIATE')
 }
 
 async function sendControl(action: 'PAUSE' | 'RESUME') {

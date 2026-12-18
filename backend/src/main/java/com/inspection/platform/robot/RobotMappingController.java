@@ -25,16 +25,17 @@ public class RobotMappingController {
   private final CurrentUser user;
   private final PermissionService permissions;
   private final ObjectMapper mapper;
-  private final String robotId, previewUrl, token;
+  private final String robotId, token;
+  private final RobotEndpoint endpoint;
 
   public RobotMappingController(CurrentUser user, PermissionService permissions, ObjectMapper mapper,
-      @Value("${app.robot.preview-robot-id:}") String robotId, @Value("${app.robot.preview-url:}") String previewUrl,
+      @Value("${app.robot.preview-robot-id:}") String robotId, RobotEndpoint endpoint,
       @Value("${app.robot.operations-token:}") String token) {
     this.user = user;
     this.permissions = permissions;
     this.mapper = mapper;
     this.robotId = robotId;
-    this.previewUrl = previewUrl;
+    this.endpoint = endpoint;
     this.token = token;
   }
 
@@ -66,7 +67,10 @@ public class RobotMappingController {
     var operator = user.get();
     permissions.require(operator, Permission.ROBOT_MANAGE);
     if (body != null) permissions.require(operator, Permission.ROUTE_EDIT);
+    if (body != null && "AUTO_LOCALIZE".equals(body.path("kind").asText()))
+      permissions.require(operator, Permission.TASK_START_REMOTE);
     if (!id.equals(robotId)) throw ApiException.notFound("设备未配置建图接口");
+    String previewUrl = endpoint.url(id);
     if (previewUrl.isBlank() || token.isBlank()) throw ApiException.serviceUnavailable("未启用建图作业");
     var req = HttpRequest.newBuilder(URI.create(previewUrl).resolve("/adapter/v1/operations" + suffix))
         .timeout(Duration.ofSeconds(5)).header("Authorization", "Bearer " + token)

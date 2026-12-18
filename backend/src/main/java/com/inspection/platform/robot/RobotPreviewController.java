@@ -32,22 +32,24 @@ public class RobotPreviewController {
   private final PermissionService permissions;
   private final CurrentUser user;
   private final String robotId;
-  private final String snapshotUrl;
+  private final RobotEndpoint endpoint;
 
   public RobotPreviewController(@Value("${app.robot.preview-robot-id:}") String robotId,
-                                @Value("${app.robot.preview-url:}") String snapshotUrl, PermissionService permissions, CurrentUser user, ObjectMapper mapper) {
+                                RobotEndpoint endpoint, PermissionService permissions, CurrentUser user, ObjectMapper mapper) {
     this.mapper = mapper;
     this.permissions = permissions;
     this.user = user;
     this.robotId = robotId;
-    this.snapshotUrl = snapshotUrl;
+    this.endpoint = endpoint;
   }
 
   @GetMapping("/api/v1/robots/{id}/live")
   public ResponseEntity<ApiResponse<JsonNode>> live(@PathVariable String id,
       @RequestParam(defaultValue = "") String known) {
     permissions.require(user.get(), Permission.ROBOT_MANAGE);
-    if (!id.equals(robotId) || snapshotUrl.isBlank()) return ResponseEntity.notFound().build();
+    if (!id.equals(robotId)) return ResponseEntity.notFound().build();
+    String snapshotUrl = endpoint.url(id);
+    if (snapshotUrl.isBlank()) return ResponseEntity.notFound().build();
     if (!known.isEmpty() && !known.matches("[a-f0-9]{64}")) return ResponseEntity.badRequest().build();
     URI url = URI.create(snapshotUrl).resolve("live?known=" + known);
     var request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(3)).GET().build();
@@ -82,7 +84,9 @@ public class RobotPreviewController {
   @GetMapping("/api/v1/robots/{id}/preview")
   public ResponseEntity<byte[]> preview(@PathVariable String id) {
     permissions.require(user.get(), Permission.ROBOT_MANAGE);
-    if (!id.equals(robotId) || snapshotUrl.isBlank()) return ResponseEntity.notFound().build();
+    if (!id.equals(robotId)) return ResponseEntity.notFound().build();
+    String snapshotUrl = endpoint.url(id);
+    if (snapshotUrl.isBlank()) return ResponseEntity.notFound().build();
     var request = HttpRequest.newBuilder(URI.create(snapshotUrl)).timeout(Duration.ofSeconds(3)).GET().build();
     try {
       var response = RobotHttpRead.get(client, request, HttpResponse.BodyHandlers.ofByteArray());

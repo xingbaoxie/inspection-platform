@@ -24,7 +24,9 @@ export interface RouteStartPose extends JsonObject {
   covariance?: Covariance
 }
 export interface Covariance extends JsonObject { x: number; y: number; yaw: number }
+export type TravelMode = 'auto' | 'fixed'
 export interface RouteTarget extends JsonObject {
+  travel_mode?: TravelMode
   id: string
   name: string
   pose: Pose2D
@@ -34,11 +36,22 @@ export interface RouteTarget extends JsonObject {
   alarm_rules?: PointRules
   capture_photo?: boolean
 }
+export interface GuidePoint extends JsonObject {
+  travel_mode?: TravelMode
+  id: string
+  name: string
+  from_id: string
+  to_id: string
+  pose: Pose2D
+  auto_yaw: boolean
+}
 export interface PatrolRoute extends JsonObject {
+  guide_points?: GuidePoint[]
   id: string
   name: string
   target_ids: string[]
   return_to_start?: boolean
+  return_travel_mode?: TravelMode
   loop?: RouteLoop
   goal_timeout_sec?: number
   max_retries_per_checkpoint?: number
@@ -87,7 +100,7 @@ export interface PointRule extends JsonObject {
   message: string
 }
 export type PointRules = Record<string, PointRule>
-export interface EditableTarget extends Pose2D { alarmRules?: PointRules; id: string; name: string; taskDuration: number; capturePhoto?: boolean; detectionTemplateId?: string }
+export interface EditableTarget extends Pose2D { travelMode?: TravelMode; alarmRules?: PointRules; id: string; name: string; taskDuration: number; capturePhoto?: boolean; detectionTemplateId?: string }
 export interface EditableKeepoutZone { id: string; name: string; type: 'hard_keepout'; enabled: boolean; maskPaddingM?: number; polygon: Array<{ x: number; y: number }> }
 export interface EditableRouteDraft {
   sourceTemplate: RouteExecutorDocument | null
@@ -97,7 +110,7 @@ export interface EditableRouteDraft {
   keepoutZones: EditableKeepoutZone[]
   route: {
     id: string; name: string; goalTimeout: number; maxRetries: number
-    failurePolicy: 'abort' | 'abort_and_return_home'; returnToStart: boolean
+    failurePolicy: 'abort' | 'abort_and_return_home'; returnToStart: boolean; returnTravelMode?: TravelMode
     loopEnabled: boolean; loopWait: number; maxCycles: number
   }
 }
@@ -131,7 +144,7 @@ export interface PersistedRouteDraftReport extends Omit<RouteDraftValidationRepo
 }
 
 /** 兼容地图画布的轻量状态，不属于执行 JSON。 */
-export type EditorMode = 'select' | 'start' | 'target' | 'yaw' | 'keepout' | 'pan'
+export type EditorMode = 'guide' | 'select' | 'start' | 'target' | 'yaw' | 'keepout' | 'pan'
 export interface RosMapState {
   width: number; height: number; pixels: Uint8Array | null; yamlName: string; pgmName: string
   image: string; resolution: number; origin: [number, number, number]; negate: number

@@ -14,6 +14,7 @@
           <button type="button" :class="{ active: mode === 'select' }" title="选择并拖动对象" @click="activateMode('select')"><el-icon><Mouse /></el-icon><span>选择</span></button>
           <button type="button" :class="{ active: mode === 'start' }" title="设置路线起点" @click="activateMode('start')"><el-icon><Flag /></el-icon><span>起点</span></button>
           <button type="button" :class="{ active: mode === 'target' }" title="添加巡检点" @click="activateMode('target')"><el-icon><MapLocation /></el-icon><span>巡检点</span></button>
+          <button type="button" :class="{ active: mode === 'guide' }" title="添加引导点" @click="activateMode('guide')"><el-icon><Guide /></el-icon><span>引导点</span></button>
           <button type="button" :class="{ active: mode === 'yaw' }" title="设置点位朝向" @click="activateMode('yaw')"><el-icon><Position /></el-icon><span>方向</span></button>
           <button type="button" :class="{ active: mode === 'keepout' }" title="绘制禁行区域" @click="activateMode('keepout')"><el-icon><Warning /></el-icon><span>禁行区</span></button>
           <button type="button" :class="{ active: mode === 'pan' }" title="拖动画布" @click="activateMode('pan')"><el-icon><Rank /></el-icon><span>拖动</span></button>
@@ -120,6 +121,13 @@
                 <label>yaw(rad)<el-input-number v-model="selectedTarget.yaw" size="small" :step="0.001" controls-position="right" @change="updateTargetField(selectedTarget.id, 'yaw', selectedTarget.yaw)" /></label>
                 <label>停留(s)<el-input-number v-model="selectedTarget.taskDuration" size="small" :step="0.1" controls-position="right" @change="updateTargetField(selectedTarget.id, 'taskDuration', selectedTarget.taskDuration)" /></label>
               </div>
+              <label>行驶模式
+                <el-radio-group size="small" :model-value="selectedTarget.travelMode ?? 'auto'" @change="updateTargetField(selectedTarget.id, 'travelMode', $event)">
+                  <el-radio-button value="auto">自主导航</el-radio-button>
+                  <el-radio-button value="fixed">固定路径跟踪</el-radio-button>
+                </el-radio-group>
+                <small class="mode-hint">从上一点到这里。固定段沿橙线行驶，遇阻暂停。</small>
+              </label>
               <label>巡检动作
                 <el-select :model-value="selectedTarget.detectionTemplateId !== undefined ? 'detect' : selectedTarget.capturePhoto ? 'photo' : 'stay'"
                   @change="setInspectionAction">
@@ -177,8 +185,77 @@
           <p class="status" :class="targetStatus.kind">{{ targetStatus.text }}</p>
         </el-tab-pane>
 
+        <el-tab-pane label="引导点" name="guides">
+          <div class="guide-panel">
+            <div class="guide-help">
+              <strong>◆ 仅导航 · 共 {{ guidePlan.guides.length }} 个</strong>
+              <div v-if="mode === 'guide'">点击连线切换路段，点击空白处添加引导点。点击巡检点或起点可切换到对应属性。</div>
+              <div v-else-if="mode === 'select'">拖动菱形调整位置。要添加引导点，请先切换到引导点工具。</div>
+              <div>到位确认后继续，不拍照、不检测。</div>
+              <div v-if="mode === 'yaw'">拖动菱形设置车头方向，将关闭自动朝向。</div>
+              <div v-if="!startPlaced || !targets.length">请先设置起点与巡检点。</div>
+              <div v-else-if="!form.returnToStart">请在「路线」中勾选返航后设置返航路段。</div>
+            </div>
+            <el-alert v-if="guideError" type="warning" :closable="false" :title="guideError" />
+            <div v-for="g in guidePlan.orphans" :key="g.id" class="guide-lost">
+              {{ g.name }} · 路段失效
+              <el-button link type="danger" title="删除" aria-label="删除" @click="editor.guides.remove(g.id)"><el-icon><Delete /></el-icon></el-button>
+            </div>
+            <template v-if="guideLeg">
+              <strong>当前路段</strong>
+              <el-select aria-label="当前路段" :model-value="guideLeg.to.id" @change="editor.guides.choose($event)">
+                <el-option v-for="l in guidePlan.legs" :key="l.to.id" :label="l.label" :value="l.to.id" />
+              </el-select>
+              <div v-for="(g, i) in guideLeg.points" :key="g.id" class="guide-row" :class="{ chosen: guide?.id === g.id }">
+                <button type="button" @click="editor.guides.choose(guideLeg.to.id, g.id)">
+                  <span class="guide-badge"><b>{{ g.mark }}</b></span>
+                  <strong>{{ g.name }}</strong>
+                  <small>{{ g.x.toFixed(2) }} m · {{ g.y.toFixed(2) }} m</small>
+                </button>
+                <el-button link title="上移" :disabled="!i" @click="editor.guides.move(g.id, -1)"><el-icon><Top /></el-icon></el-button>
+                <el-button link title="下移" :disabled="i === guideLeg.points.length - 1" @click="editor.guides.move(g.id, 1)"><el-icon><Bottom /></el-icon></el-button>
+                <el-button link type="danger" title="删除" aria-label="删除" @click="editor.guides.remove(g.id)"><el-icon><Delete /></el-icon></el-button>
+              </div>
+              <div v-if="!guideLeg.points.length" class="guide-empty">本段直达，尚未设置引导点</div>
+              <el-button v-if="mode !== 'guide'" plain @click="activateMode('guide')">在地图上添加引导点</el-button>
+            </template>
+            <div v-else class="guide-empty">请先添加巡检点</div>
+            <el-form v-if="guide" :key="guide.id" label-position="top" size="small">
+              <el-form-item label="名称">
+                <el-input :model-value="guide.name" maxlength="40" @change="editor.guides.update({ name: $event.trim() || guide.name })" />
+              </el-form-item>
+              <el-form-item label="行驶模式">
+                <el-radio-group size="small" :model-value="guide.travel_mode ?? 'auto'" @change="editor.guides.update({ travel_mode: $event === 'fixed' ? 'fixed' : undefined })">
+                  <el-radio-button value="auto">自主导航</el-radio-button>
+                  <el-radio-button value="fixed">固定路径跟踪</el-radio-button>
+                </el-radio-group>
+                <small class="mode-hint">从上一点到这里。固定段沿橙线行驶，遇阻暂停。</small>
+              </el-form-item>
+              <div class="grid-2">
+                <el-form-item v-for="axis in axes" :key="axis" :label="axis.toUpperCase() + ' (m)'">
+                  <el-input-number :model-value="guide.pose[axis]" :precision="3" :step="0.05" controls-position="right"
+                    @change="setGuideCoordinate(axis, $event)" />
+                </el-form-item>
+              </div>
+              <el-form-item label="车头朝向">
+                <el-switch :model-value="guide.auto_yaw" active-text="自动朝向下一点" @change="editor.guides.update({ auto_yaw: Boolean($event) })" />
+                <span v-if="guide.auto_yaw" class="guide-angle">{{ (guide.pose.yaw * 180 / Math.PI).toFixed(1) }}</span>
+                <el-input-number v-else :model-value="guide.pose.yaw * 180 / Math.PI" :precision="1"
+                  :min="-180" :max="180" :step="5" controls-position="right" @change="setGuideCoordinate('yaw', $event)" /> °
+              </el-form-item>
+            </el-form>
+          </div>
+        </el-tab-pane>
+
         <el-tab-pane label="起点" name="start">
           <div class="edit-block">
+            <label v-if="form.returnToStart">返航行驶模式
+                <el-radio-group size="small" v-model="form.returnTravelMode" @change="syncForm">
+                  <el-radio-button value="auto">自主导航</el-radio-button>
+                  <el-radio-button value="fixed">固定路径跟踪</el-radio-button>
+                </el-radio-group>
+                <small class="mode-hint">从上一点到这里。固定段沿橙线行驶，遇阻暂停。</small>
+            </label>
             <label>名称<el-input v-model="form.startName" size="small" @change="syncForm" /></label>
             <div class="grid-3">
               <label>x<el-input-number v-model="form.startX" size="small" :step="0.001" controls-position="right" @change="onFormFieldChange('startX', form.startX)" /></label>
@@ -206,6 +283,9 @@
                 <el-option label="abort" value="abort" />
               </el-select>
             </label>
+            <div v-if="guidePlan.guides.length && form.failurePolicy === 'abort_and_return_home'" class="guide-help">
+              含引导点时，巡检点重试失败会暂停，避免从未知位置直接返航。
+            </div>
             <div class="check-row">
               <el-checkbox v-model="form.returnToStart" @change="syncForm">返航</el-checkbox>
               <el-checkbox v-model="form.loopEnabled" @change="syncForm">循环</el-checkbox>
@@ -346,6 +426,9 @@ const editor = useRosMapRouteEditor(canvasRef, wrapRef, {
   defaultRouteId: props.defaultRouteId,
   defaultRouteName: props.defaultRouteName,
   onChange: handleEditorChange,
+  onSelectPoint: kind => {
+    activeTab.value = kind === 'guide' ? 'guides' : kind === 'target' ? 'targets' : 'start'
+  },
   liveOverlay: () => visibleLiveOverlay.value,
   navigating: () => !!props.mapOnly || !!props.navigating,
   rosorinBase: () => !!props.rosorinBase,
@@ -446,7 +529,22 @@ function setInspectionAction(action: string) {
   else updateTargetField(id, 'capturePhoto', action === 'photo')
 }
 
-const canDeleteSelection = computed(() => activeTab.value === 'targets' ? Boolean(selectedTarget.value) : activeTab.value === 'keepout' ? Boolean(activeKeepoutZone.value) : false)
+const { plan: guidePlan, leg: guideLeg, selected: guide, error: guideError } = editor.guides
+const axes = ['x', 'y'] as const
+function setGuideCoordinate(axis: 'x' | 'y' | 'yaw', value?: number) {
+  if (!guide.value || value == null || !Number.isFinite(value)) return
+  editor.guides.update({ pose: { ...guide.value.pose, [axis]: axis === 'yaw' ? value * Math.PI / 180 : value } })
+}
+watch(activeTab, tab => {
+  if (tab === 'guides') {
+    if (!guide.value && mode.value !== 'yaw') setMode('guide')
+  } else {
+    editor.guides.selectedId.value = ''
+    if (mode.value === 'guide') setMode('select')
+    else editor.draw()
+  }
+})
+const canDeleteSelection = computed(() => activeTab.value === 'guides' ? Boolean(guide.value) : activeTab.value === 'targets' ? Boolean(selectedTarget.value) : activeTab.value === 'keepout' ? Boolean(activeKeepoutZone.value) : false)
 
 function historyEntry(document: RouteExecutorDocument) {
   return JSON.stringify({ document, startPlaced: startPlaced.value })
@@ -474,6 +572,7 @@ function handleEditorChange(document: RouteExecutorDocument) {
 
 function activateMode(next: typeof mode.value) {
   setMode(next)
+  if (next === 'guide') activeTab.value = 'guides'
   if (next === 'target') activeTab.value = 'targets'
   if (next === 'start') activeTab.value = 'start'
   if (next === 'keepout') activeTab.value = 'keepout'
@@ -497,15 +596,17 @@ function redo() {
 async function deleteSelection() {
   if (!canDeleteSelection.value) return
   try {
-    await ElMessageBox.confirm(activeTab.value === 'keepout' ? '确定删除当前禁行区？' : '确定删除当前巡检点？', '删除对象', { type: 'warning' })
+    await ElMessageBox.confirm(activeTab.value === 'guides' ? '确定删除当前引导点？' : activeTab.value === 'keepout' ? '确定删除当前禁行区？' : '确定删除当前巡检点？', '删除对象', { type: 'warning' })
   } catch {
     return
   }
-  if (activeTab.value === 'keepout') deleteActiveZone()
+  if (activeTab.value === 'guides' && guide.value) editor.guides.remove(guide.value.id)
+  else if (activeTab.value === 'keepout') deleteActiveZone()
   else if (selectedTarget.value) deleteTarget(selectedTarget.value.id)
 }
 
 function syncForm() {
+  editor.draw()
   emit('change', exportDocument())
 }
 
@@ -636,6 +737,7 @@ const clearanceHint = computed(() => {
   return kind === 'free' || kind === 'unloaded' ? '' : `预计车身轮廓与${describeMapClass(kind)}重叠，请核对车位及周边净距`
 })
 defineExpose({
+  guidePlan, guideError,
   selectedTarget, targets, keepoutZones, form, clearanceHint, startHint,
   loadedPlatformMap,
   exportDocument,
@@ -1080,12 +1182,13 @@ label {
 
 .mode-group button {
   display: grid;
-  grid-template-columns: 22px 1fr;
+  grid-template-columns: 18px 1fr;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
-  min-height: 46px;
-  padding: 0 9px;
+  min-height: 42px;
+  white-space: nowrap;
+  padding: 0 6px;
   color: #40536b;
   font-size: 13px;
   text-align: left;
@@ -1177,7 +1280,7 @@ canvas {
 
 .config-tabs :deep(.el-tabs__item) {
   height: 47px;
-  padding: 0 12px;
+  padding: 0 7px;
   color: #60748e;
   font-size: 12px;
   font-weight: 600;
@@ -1352,6 +1455,22 @@ label {
 .navigation-panel .run-info { position: sticky; top: 0; z-index: 1; background: #fff; }
 .run-info { padding: 16px; font-size: 13px; color: #334155; line-height: 1.6; border-bottom: 1px solid #e2e8f0; }
 .run-info p { margin: 10px 0 0; color: #b45309; }
+
+.guide-panel { display: grid; gap: 10px; font-size: 13px; color: #294461; }
+.guide-help, .guide-empty, .guide-lost { padding: 10px; border-radius: 7px; background: #f4f7fb; line-height: 1.65; color: #587088; font-size: 12px; }
+.guide-help { background: #eefaf8; color: #25685e; }
+.guide-help strong { display: block; margin-bottom: 4px; color: #00796b; font-size: 13px; }
+.mode-hint { display: block; color: #62758d; font-size: 12px; line-height: 1.5; margin-top: 5px; }
+.guide-lost { display: flex; justify-content: space-between; border: 1px solid #edc897; background: #fff8ed; color: #955209; }
+.guide-row { display: flex; padding: 8px; border: 1px solid #dce5ef; border-radius: 7px; }
+.guide-row.chosen { border-color: #0d9488; background: #f0fdfa; }
+.guide-row > button:first-child { display: grid; grid-template-columns: 22px 1fr; align-items: center; column-gap: 9px; flex: 1; min-width: 0; border: none; background: transparent; text-align: left; color: #00796b; cursor: pointer; overflow-wrap: anywhere; }
+.guide-badge { grid-row: span 2; display: grid; place-items: center; justify-self: center; width: 17px; height: 17px; border-radius: 3px; background: #00796b; color: white; transform: rotate(45deg); }
+.guide-badge b { transform: rotate(-45deg); font: 700 11px/1 sans-serif; }
+.guide-row small { display: block; margin-top: 4px; color: #5c708c; }
+.guide-angle { margin-left: 10px; font-variant-numeric: tabular-nums; color: #00796b; }
+.guide-panel :deep(.el-input-number) { max-width: 100%; }
+.mode-group { max-height: calc(100vh - 230px); overflow-y: auto; }
 </style>
 
 <style scoped>
@@ -1359,4 +1478,5 @@ label {
 .target-summary .rule-brief{color:#265a88;white-space:normal;line-height:1.5}
 .point-rule{display:grid;gap:8px;padding:12px;background:#f2f7ff;border:1px solid #dae8fa;color:#16395c;border-radius:10px;min-width:0}
 .point-rule label { display: grid; gap: 4px; }
+
 </style>

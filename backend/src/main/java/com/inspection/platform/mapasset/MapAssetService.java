@@ -434,6 +434,34 @@ public class MapAssetService {
     try (InputStream input = pgm.getInputStream()) {
       headerBytes = input.readNBytes(MAX_PGM_HEADER_BYTES);
     }
+    return parsePgmHeader(headerBytes, pgm.getSize());
+  }
+
+  public boolean[] freeCells(String id, int width, int height, int[] columns, int[] rows) {
+    Map<String, Object> asset = get(id);
+    double threshold = Double.parseDouble(String.valueOf(asset.getOrDefault("freeThresh", "0.25")));
+    boolean negate = "1".equals(String.valueOf(asset.get("negate")));
+    Path path = regularAssetFile(id, PGM_FILE);
+    try (var file = new java.io.RandomAccessFile(path.toFile(), "r")) {
+      byte[] bytes = new byte[(int) Math.min(file.length(), MAX_PGM_HEADER_BYTES)];
+      file.readFully(bytes);
+      var header = parsePgmHeader(bytes, file.length());
+      if (header.width() != width || header.height() != height)
+        throw ApiException.conflict("地图尺寸与文件不符");
+      boolean[] free = new boolean[columns.length];
+      for (int i = 0; i < columns.length; i++) {
+        if (columns[i] < 0 || rows[i] < 0 || columns[i] >= width || rows[i] >= height) continue;
+        file.seek(header.offset() + (long) rows[i] * width + columns[i]);
+        int gray = file.readUnsignedByte();
+        free[i] = (negate ? gray : header.maxValue() - gray) < header.maxValue() * threshold;
+      }
+      return free;
+    } catch (IOException e) {
+      throw ApiException.conflict("无法读取地图以校验引导点");
+    }
+  }
+
+  private PgmHeader parsePgmHeader(byte[] headerBytes, long fileSize) {
     int[] index = {0};
     String magic = readAsciiToken(headerBytes, index);
     int width = positiveInt(readAsciiToken(headerBytes, index), "PGM 宽度无效");
@@ -454,10 +482,10 @@ public class MapAssetService {
     } catch (ArithmeticException ex) {
       throw ApiException.badRequest("PGM 尺寸过大");
     }
-    if (pixels > maxPgmBytes || pgm.getSize() < index[0] + pixels) {
+    if (pixels > maxPgmBytes || fileSize < index[0] + pixels) {
       throw ApiException.badRequest("PGM 像素数据不完整或尺寸过大");
     }
-    return new PgmHeader(width, height);
+    return new PgmHeader(width, height, index[0], maxValue);
   }
 
   private String readAsciiToken(byte[] bytes, int[] index) {
@@ -775,6 +803,6 @@ public class MapAssetService {
     }
   }
 
-  private record PgmHeader(int width, int height) {
+  private record PgmHeader(int width, int height, int offset, int maxValue) {
   }
 }

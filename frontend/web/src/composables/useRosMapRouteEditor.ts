@@ -1,3 +1,5 @@
+import { useRouteGuides } from './useRouteGuides'
+import { START } from '@/utils/route/guidePoints'
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, triggerRef, watch, type Ref } from 'vue'
 import type { RobotCalibration, RobotPose, RouteRobotOverlay } from '@/composables/useRouteRobotOverlay'
 import type { EditableKeepoutZone, EditorMode, MapAssetIdentity, RouteExecutorDocument, RosMapState } from '@/types/routeExecutor'
@@ -32,15 +34,43 @@ import {
 } from '@/utils/route/routeSafety'
 
 type YawTarget = { kind: 'start'; id: null } | { kind: 'target'; id: string }
+type ScreenPoint = { x: number; y: number }
 type PointHit = { kind: 'start' } | { kind: 'target'; id: string } | { kind: 'zonePoint'; id: string; index: number }
 type DragState =
   | { type: 'pan'; startX: number; startY: number; ox: number; oy: number }
   | { type: 'start' }
   | { type: 'target'; id: string }
+  | { type: 'guide'; moved: boolean }
   | { type: 'zonePoint'; id: string; index: number }
   | { type: 'yaw'; hit: YawTarget; moved: boolean }
   | { type: 'calibration-move'; dx: number; dy: number }
   | { type: 'calibration-turn'; offset: number }
+
+function drawRouteArrow(ctx: CanvasRenderingContext2D, from: ScreenPoint, to: ScreenPoint, color: string) {
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const length = Math.hypot(dx, dy)
+  // Leave room for both markers when zoomed out. Offset long, overlapping return legs.
+  if (length < 34) return
+  const size = Math.min(5.5, (length - 26) / 2)
+  const t = length >= 80 ? 0.6 : 0.5
+  ctx.save()
+  ctx.translate(from.x + dx * t, from.y + dy * t)
+  ctx.rotate(Math.atan2(dy, dx))
+  ctx.beginPath()
+  ctx.moveTo(size, 0)
+  ctx.lineTo(-size, -size * 0.82)
+  ctx.lineTo(-size * 0.48, 0)
+  ctx.lineTo(-size, size * 0.82)
+  ctx.closePath()
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = '#fff'
+  ctx.lineWidth = 2
+  ctx.stroke()
+  ctx.fillStyle = color
+  ctx.fill()
+  ctx.restore()
+}
 
 export function calculateAspectFitView(
   containerWidth: number,
@@ -77,6 +107,7 @@ export function useRosMapRouteEditor(
     initialJson?: () => RouteExecutorDocument | null | undefined
     defaultRouteId?: string
     defaultRouteName?: string
+    onSelectPoint?: (kind: 'start' | 'target' | 'guide') => void
     onChange?: (doc: RouteExecutorDocument) => void
     navigating?: () => boolean
     rosorinBase?: () => boolean
@@ -113,6 +144,10 @@ export function useRosMapRouteEditor(
   let mapBitmapCtx = mapBitmapCanvas.getContext('2d')
   let wrapResizeObserver: ResizeObserver | null = null
 
+  const guides = useRouteGuides(form, targets, emitChange, draw, () => {
+    selectedTargetId.value = null
+    options?.onSelectPoint?.('guide')
+  })
   const jsonPreview = computed<string>(() => JSON.stringify(exportDocument() as unknown, null, 2))
   const isLegacyDraft = computed(() => sourceTemplate.value?.version === 2)
 
@@ -121,25 +156,48 @@ export function useRosMapRouteEditor(
     targets.value.forEach((target, index) => {
       points.push({ id: target.id, label: `#${index + 1} ${target.name || target.id}`, x: target.x, y: target.y, yaw: target.yaw })
     })
+    guides.plan.value.guides.forEach((g, i) => {
+      points.push({ id: g.id, label: '引导点 G' + (i+1), ...g.pose })
+    })
     return points
   }
 
   const rosorinBase = computed(() => options?.rosorinBase?.() ?? false)
-  const annotationProblems = computed(() => validateAnnotationExport(map, mapIdentity.value.image_sha256, keepoutZones.value, currentRoutePoints(), rosorinBase.value))
+  const annotationProblems = computed(() => {
+    const issues = validateAnnotationExport(map, mapIdentity.value.image_sha256, keepoutZones.value, currentRoutePoints(), rosorinBase.value)
+    if (issues.length || !map.pixels || !(map.resolution > 0)) return issues
+    const steps = guides.plan.value.steps
+    for (let i = 1; i < steps.length; i++) {
+      const a = steps[i - 1], b = steps[i]
+      if (b.travelMode !== 'fixed') continue
+      const dx = b.x - a.x, dy = b.y - a.y, length = Math.hypot(dx, dy)
+      const count = Math.ceil(length / (map.resolution / 2))
+      const label = a.name + ' → ' + b.name
+      if (!(length >= 0.12 && length <= 100) || count > 10000)
+        return [label + ' 固定段长度应在 0.12～100 米之间']
+      for (let j = 0; j <= count; j++) {
+        const pose = { x: a.x + dx * j / count, y: a.y + dy * j / count, yaw: Math.atan2(dy, dx) }
+        const kind = classifyFootprint(map, keepoutZones.value, pose, true)
+        if (kind !== 'free') return [label + ' 固定段经过' + describeMapClass(kind) + '，请调整连线或更新地图']
+      }
+    }
+    return issues
+  })
   const routeSafety = computed(() => calculateRouteSafety(map, keepoutZones.value, currentRoutePoints(), rosorinBase.value))
 
   const targetStatus = computed(() => {
     if (startHint.value) return { text: startHint.value, kind: 'normal' as const }
+    if (guides.error.value) return { text: guides.error.value, kind: 'error' as const }
     if (annotationProblems.value.length) {
       return {
         text: `保存与导出已阻止：${annotationProblems.value.join('；')}`,
         kind: 'error' as const,
       }
     }
-    const label = getPointLabel(getSelectedYawHit())
+    const label = guides.selected.value?.name || getPointLabel(getSelectedYawHit())
     if (targets.value.length) {
       return {
-        text: `共 ${targets.value.length} 个巡检点，顺序即导航顺序。当前方向点：${label}。`,
+        text: `共 ${targets.value.length} 个巡检点，${guides.plan.value.guides.length} 个引导点。当前方向点：${label}。`,
         kind: 'normal' as const,
       }
     }
@@ -353,30 +411,76 @@ export function useRosMapRouteEditor(
     if (overlay?.preview) {
       for (const segment of overlay.preview.segments) strokePath(segment, '#6946d1')
     } else if (startPlaced.value && targets.value.length > 0) {
-      ctx.strokeStyle = '#2563eb'
-      ctx.lineWidth = 2
-      ctx.setLineDash([7, 5])
-      ctx.beginPath()
-      const startPixel = mapToPixel(map, form.startX, form.startY)
-      const startScreen = mapPixelToScreen(startPixel.x, startPixel.y)
-      ctx.moveTo(startScreen.x, startScreen.y)
-      for (const target of targets.value) {
-        const pixel = mapToPixel(map, target.x, target.y)
-        const screen = mapPixelToScreen(pixel.x, pixel.y)
-        ctx.lineTo(screen.x, screen.y)
+      for (const leg of guides.plan.value.legs) {
+        const returning = leg.to.id === START
+        const selected = mode.value === 'guide' && !guides.selected.value && leg === guides.leg.value
+        const steps = [leg.from, ...leg.points, leg.to]
+        const points = steps.map(screenPoint)
+        ctx.save()
+        ctx.lineWidth = returning ? (selected ? 2 : 1.5) : (selected ? 3 : 2)
+        for (let i = 1; i < points.length; i++) {
+          const color = steps[i].travelMode === 'fixed' ? '#e17609' : returning ? '#008879' : '#2563eb'
+          ctx.strokeStyle = color
+          ctx.setLineDash(returning ? [6, 4] : [])
+          ctx.beginPath()
+          ctx.moveTo(points[i-1].x, points[i-1].y)
+          ctx.lineTo(points[i].x, points[i].y)
+          ctx.stroke()
+          ctx.setLineDash([])
+          drawRouteArrow(ctx, points[i-1], points[i], color)
+        }
+        ctx.restore()
       }
-      if (form.returnToStart) ctx.lineTo(startScreen.x, startScreen.y)
-      ctx.stroke()
-      ctx.setLineDash([])
     }
 
-    const activePoint = yawTarget.value
+    guides.plan.value.guides.forEach((guide, i) => {
+      const pixel = mapToPixel(map, guide.pose.x, guide.pose.y)
+      const pt = mapPixelToScreen(pixel.x, pixel.y)
+      const chosen = guide.id === guides.selectedId.value && !options?.navigating?.()
+      const safe = routeSafety.value.pointSafety[guide.id]?.validation_status !== 'unsafe'
+      const color = safe ? '#00796b' : '#ba3029'
+      if (chosen) {
+        drawFootprint(ctx, guide.pose, color)
+        if (!guide.auto_yaw || mode.value === 'yaw' || overlay?.preview) {
+          drawArrowAtMapPixel(ctx, pixel.x, pixel.y, guide.pose.yaw - map.origin[2], color)
+        }
+      }
+      const label = String(i + 1)
+      const radius = (label.length > 1 ? 12 : 10) + (chosen ? 1 : 0)
+      ctx.save()
+      ctx.translate(pt.x, pt.y)
+      ctx.lineJoin = 'round'
+      ctx.beginPath()
+      ctx.moveTo(0, -radius)
+      ctx.lineTo(radius, 0)
+      ctx.lineTo(0, radius)
+      ctx.lineTo(-radius, 0)
+      ctx.closePath()
+      if (chosen) {
+        ctx.strokeStyle = color
+        ctx.lineWidth = 5
+        ctx.stroke()
+      }
+      ctx.fillStyle = color
+      ctx.fill()
+      ctx.strokeStyle = '#fff'
+      ctx.lineWidth = 2
+      ctx.stroke()
+      ctx.textAlign = 'center'
+      ctx.textBaseline = 'middle'
+      ctx.fillStyle = '#fff'
+      ctx.font = '700 10px sans-serif'
+      ctx.fillText(label, 0, 0.5, radius)
+      ctx.restore()
+    })
+
     for (const point of allPoints) {
       if (point.kind === 'start' && !startPlaced.value) continue
       const pixel = mapToPixel(map, point.x, point.y)
       const screen = mapPixelToScreen(pixel.x, pixel.y)
       const isStart = point.kind === 'start'
-      const highlighted = activePoint.kind === point.kind && (isStart || activePoint.id === point.id)
+      const highlighted = mode.value !== 'guide' && !guides.selected.value &&
+        (isStart ? yawTarget.value.kind === 'start' : selectedTargetId.value === point.id)
       const footprintKind = highlighted
         ? drawFootprint(ctx, point, isStart ? '#0f766e' : '#2563eb')
         : classifyFootprint(map, keepoutZones.value, point, rosorinBase.value)
@@ -384,6 +488,15 @@ export function useRosMapRouteEditor(
       const unknown = footprintKind === 'unknown'
       const color = blocked ? '#b42318' : unknown ? '#b54708' : isStart ? '#0f766e' : '#2563eb'
       const radius = (isStart ? 8 : 7) + (highlighted ? 2 : 0)
+      if (isStart && highlighted) {
+        ctx.beginPath()
+        ctx.arc(screen.x, screen.y, radius + 3, 0, Math.PI * 2)
+        ctx.fillStyle = '#fff'
+        ctx.fill()
+        ctx.strokeStyle = color
+        ctx.lineWidth = 2
+        ctx.stroke()
+      }
       ctx.fillStyle = highlighted && !blocked && !unknown ? (isStart ? '#115e59' : '#1e40af') : color
       ctx.strokeStyle = '#ffffff'
       ctx.lineWidth = 2.5
@@ -406,7 +519,7 @@ export function useRosMapRouteEditor(
       drawFootprint(ctx, { x: position.x, y: position.y, yaw: mode.value === 'start' ? form.startYaw : 0 }, mode.value === 'start' ? '#0f766e' : '#2563eb', 0.1)
     }
 
-    if (mode.value === 'yaw' && yawPreview.value) {
+    if (mode.value === 'yaw' && yawPreview.value && !guides.selected.value) {
       const hit = getSelectedYawHit()
       let originPixel
       if (hit.kind === 'start') {
@@ -651,6 +764,28 @@ export function useRosMapRouteEditor(
     draw()
   }
 
+  function screenPoint(point: {x: number; y: number}) {
+    const p = mapToPixel(map, point.x, point.y)
+    return mapPixelToScreen(p.x, p.y)
+  }
+
+  function legAt(x: number, y: number) {
+    const cursor = mapPixelToScreen(x, y)
+    let best = 6
+    let id = ''
+    for (const leg of guides.plan.value.legs) {
+      const points = [leg.from, ...leg.points, leg.to].map(screenPoint)
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i-1], b = points[i]
+        const dx = b.x-a.x, dy = b.y-a.y
+        const t = Math.max(0, Math.min(1, ((cursor.x-a.x)*dx+(cursor.y-a.y)*dy)/(dx*dx+dy*dy || 1)))
+        const distance = Math.hypot(cursor.x-a.x-t*dx, cursor.y-a.y-t*dy)
+        if (distance < best) { best = distance; id = leg.to.id }
+      }
+    }
+    return id
+  }
+
   function getPointHit(px: number, py: number): PointHit | null {
     const threshold = 12 / viewUiScale()
     if (mode.value === 'keepout') {
@@ -681,6 +816,8 @@ export function useRosMapRouteEditor(
     form.startX = pos.x
     form.startY = pos.y
     startPlaced.value = true
+    selectedTargetId.value = null
+    yawTarget.value = { kind: 'start', id: null }
     emitChange()
     draw()
   }
@@ -790,6 +927,7 @@ export function useRosMapRouteEditor(
     let origin
     if (hit.kind === 'start') {
       origin = mapToPixel(map, form.startX, form.startY)
+      selectedTargetId.value = null
       yawTarget.value = { kind: 'start', id: null }
     } else {
       const target = targets.value.find((item) => item.id === hit.id)
@@ -925,6 +1063,7 @@ export function useRosMapRouteEditor(
   function importRouteJson(input: unknown, emit = true, placed?: boolean) {
     const doc = parseRouteDocument(input)
     validateImportedMapIdentity(doc)
+    guides.load(doc.routes[0].guide_points)
     const loaded = loadRouteJson(doc, form)
     startPlaced.value = placed ?? Boolean(doc.start_pose?.pose ?? doc.start_pose?.location)
     sourceTemplate.value = doc
@@ -932,7 +1071,7 @@ export function useRosMapRouteEditor(
     keepoutZones.value = loaded.keepoutZones
     activeZoneId.value = keepoutZones.value[0]?.id ?? null
     nextTargetNo.value = loaded.nextTargetNo
-    selectedTargetId.value = targets.value[0]?.id ?? null
+    selectedTargetId.value = guides.selected.value ? null : targets.value[0]?.id ?? null
     yawTarget.value = selectedTargetId.value
       ? { kind: 'target', id: selectedTargetId.value }
       : { kind: 'start', id: null }
@@ -944,12 +1083,14 @@ export function useRosMapRouteEditor(
 
   function exportDocument(): RouteExecutorDocument {
     const document = buildRouteJson(form, targets.value, keepoutZones.value, mapIdentity.value, sourceTemplate.value)
+    if (guides.plan.value.guides.length) document.routes[0].guide_points = guides.plan.value.guides
+    else delete document.routes[0].guide_points
     return applyRouteSafety(document, routeSafety.value)
   }
 
   function validateForExport() {
     if (startHint.value) return [startHint.value]
-    return annotationProblems.value
+    return guides.error.value ? [guides.error.value] : annotationProblems.value
   }
 
   function setMapAssetIdentity(identity: MapAssetIdentity) {
@@ -979,10 +1120,18 @@ export function useRosMapRouteEditor(
     draw()
   }
 
+  function selectPoint(point: YawTarget) {
+    guides.selectedId.value = ''
+    selectedTargetId.value = point.id
+    yawTarget.value = point
+    options?.onSelectPoint?.(point.kind)
+    if (mode.value === 'guide' || (mode.value === 'start' && point.kind === 'target') ||
+        (mode.value === 'target' && point.kind === 'start')) setMode('select')
+    else draw()
+  }
+
   function selectTarget(id: string) {
-    selectedTargetId.value = id
-    yawTarget.value = { kind: 'target', id }
-    draw()
+    selectPoint({ kind: 'target', id })
   }
 
   function updateTargetField(id: string, field: keyof RouteExecutorTarget, value: string | number | boolean | NonNullable<RouteExecutorTarget["alarmRules"]>) {
@@ -1003,6 +1152,7 @@ export function useRosMapRouteEditor(
     } else if (field === "alarmRules" && typeof value === "object") {
       target.alarmRules = value
     }
+    else if (field === 'travelMode') target.travelMode = value === 'fixed' ? 'fixed' : 'auto'
     else if (field === 'taskDuration') target.taskDuration = Number(value)
     targets.value = targets.value.map(item => item.id === id ? { ...target } : item)
     emitChange()
@@ -1040,6 +1190,38 @@ export function useRosMapRouteEditor(
       return
     }
     const hit = getPointHit(p.x, p.y)
+    // Endpoints also lie on a leg. Only test the underlying line outside point hit areas.
+    if (!hit && event.button === 0 && mode.value !== 'pan' && mode.value !== 'keepout') {
+      const cursor = mapPixelToScreen(p.x, p.y)
+      const guide = guides.plan.value.guides.find(g => {
+        const pt = screenPoint(g.pose)
+        return Math.hypot(cursor.x-pt.x, cursor.y-pt.y) <= 13
+      })
+      if (guide) {
+        if (mode.value === 'target' || mode.value === 'start') setMode('select')
+        guides.choose(guide.to_id, guide.id)
+        drag.value = { type: 'guide', moved: false }
+        return
+      }
+      if (mode.value === 'guide') {
+        const leg = legAt(p.x, p.y)
+        if (leg) guides.choose(leg)
+        else if (startPlaced.value) {
+          const point = pixelToMap(map, p.x, p.y)
+          guides.add(point.x, point.y)
+        }
+        return
+      }
+    }
+    if (mode.value === 'guide' && event.button !== 0) return
+    if (hit && mode.value !== 'pan' && mode.value !== 'keepout') guides.selectedId.value = ''
+    const selectedGuide = guides.selected.value
+    if (selectedGuide && (mode.value === 'yaw' || event.button === 2)) {
+      const pos = pixelToMap(map, p.x, p.y)
+      const yaw = Math.atan2(pos.y - selectedGuide.pose.y, pos.x - selectedGuide.pose.x)
+      guides.update({ auto_yaw: false, pose: { ...selectedGuide.pose, yaw } })
+      return
+    }
     if (event.button === 2) {
       if (hit?.kind === 'zonePoint') return
       const yawHit = hit ? pointHitToYaw(hit) : getSelectedYawHit()
@@ -1051,9 +1233,8 @@ export function useRosMapRouteEditor(
       yawPreview.value = p
       const yawHit = hit ? pointHitToYaw(hit) : getSelectedYawHit()
       if (!yawHit) return
-      if (hit?.kind === 'target') selectedTargetId.value = hit.id
       if (hit) {
-        yawTarget.value = yawHit
+        selectPoint(yawHit)
         drag.value = { type: 'yaw', hit: yawHit, moved: false }
       } else {
         setYawFromPointer(yawHit, p.x, p.y)
@@ -1069,12 +1250,7 @@ export function useRosMapRouteEditor(
     }
     if (hit && mode.value !== 'pan' && mode.value !== 'keepout') {
       drag.value = hit.kind === 'target' ? { type: 'target', id: hit.id } : { type: 'start' }
-      if (hit.kind === 'target') {
-        selectedTargetId.value = hit.id
-        yawTarget.value = { kind: 'target', id: hit.id }
-      } else {
-        yawTarget.value = { kind: 'start', id: null }
-      }
+      selectPoint(hit.kind === 'target' ? hit : { kind: 'start', id: null })
       return
     }
     if (mode.value === 'pan') {
@@ -1126,6 +1302,14 @@ export function useRosMapRouteEditor(
         const yaw = Math.atan2(point.y - pose.y, point.x - pose.x) + drag.value.offset
         options?.onPreviewPose?.({ ...pose, yaw: Math.atan2(Math.sin(yaw), Math.cos(yaw)) })
       }
+    } else if (drag.value.type === 'guide') {
+      const g = guides.selected.value
+      if (!g) return
+      const pos = pixelToMap(map, p.x, p.y)
+      drag.value.moved = true
+      if (mode.value === 'yaw') {
+        guides.update({ auto_yaw: false, pose: { ...g.pose, yaw: Math.atan2(pos.y-g.pose.y, pos.x-g.pose.x) } }, false)
+      } else guides.update({ pose: { ...g.pose, x: pos.x, y: pos.y } }, false)
     } else if (drag.value.type === 'start') {
       setStartFromPixel(p.x, p.y)
     } else if (drag.value.type === 'target') {
@@ -1152,6 +1336,7 @@ export function useRosMapRouteEditor(
   }
 
   function onMouseUp() {
+    if (drag.value?.type === 'guide' && drag.value.moved) emitChange()
     drag.value = null
     yawPreview.value = null
     draw()
@@ -1241,6 +1426,7 @@ export function useRosMapRouteEditor(
   })
 
   return {
+    guides,
     map,
     form,
     mode,

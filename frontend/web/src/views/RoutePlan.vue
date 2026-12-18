@@ -2,7 +2,7 @@
   <div v-loading="initialLoading" class="route-page">
     <PageHeader
       title="巡检路线规划"
-      description="基于 ROS 地图配置起点、巡检点、朝向、禁行区及执行参数，校验后发布路线版本，再选择机器人部署。"
+      description="基于 ROS 地图配置起点、巡检点、引导点、朝向、禁行区及执行参数，校验后发布路线版本，再选择机器人部署。"
       :breadcrumbs="[{ label: '巡检业务' }, { label: '巡检规划' }]"
     >
     </PageHeader>
@@ -17,7 +17,7 @@
             <h2>{{ currentRoute.name }}</h2>
             <el-tag size="small" effect="plain">草稿 v{{ draftState?.draft?.version ?? 1 }}</el-tag>
           </div>
-          <p>{{ targetCount(currentRoute) }} 个巡检点
+          <p>{{ targetCount(currentRoute) }} 个巡检点 · {{ editorRef?.guidePlan.guides.length ?? 0 }} 个引导点
             <el-button v-if="latestPublishedNo && can('route:edit')" link type="primary" @click="openDeploymentPanel">
               最新发布 r{{ latestPublishedNo }} · 查看部署
             </el-button>
@@ -522,15 +522,15 @@ function previewRoute() {
   const editor = editorRef.value
   if (!previewReady.value || !editor?.targets.length) return
   if (editor.startHint) return ElMessage.warning(editor.startHint)
+  if (editor.guideError) return ElMessage.warning(editor.guideError)
   const form = editor.form
-  const origin = { x: form.startX, y: form.startY, yaw: form.startYaw, name: '路线起点' }
-  const points = [origin, ...editor.targets]
-  if (form.returnToStart) points.push(origin)
+  const points = editor.guidePlan.steps
   const legs: PreviewLeg[] = points.slice(1).map((point, i) => ({
     name: points[i].name + ' → ' + point.name,
-    start: normalizedPose(points[i]), target: normalizedPose(point),
+    fixed: point.travelMode === 'fixed', start: normalizedPose(points[i]), target: normalizedPose(point),
   }))
-  void previewPath(legs, form.returnToStart ? '整条路线（含返程）' : '整条路线')
+  const label = form.returnToStart ? '整条路线（含返程）' : '整条路线'
+  void previewPath(legs, legs.some(l => l.fixed) ? label + ' · 固定段按连线显示' : label)
 }
 
 function zoneSignature(zones: KeepoutZone[]) {
@@ -583,7 +583,7 @@ watch(() => {
   const editor = editorRef.value
   if (!editor) return ''
   const f = editor.form
-  return JSON.stringify([editor.selectedTarget?.id, editor.targets.map(p => [p.id, p.name, p.x, p.y, p.yaw]),
+  return JSON.stringify([editor.selectedTarget?.id, editor.guidePlan.steps,
     f.startX, f.startY, f.startYaw, f.returnToStart, editor.keepoutZones, zoneIssue.value])
 }, clearPreview, { flush: 'sync' })
 
@@ -759,7 +759,7 @@ const validationLabel = computed(() => {
 const validationTone = computed(() => draftValidation.value?.publishable ? 'is-success' : draftValidation.value?.valid ? 'is-warning' : 'is-muted')
 const workflowSteps = computed(() => [
   { title: '地图准备', description: selectedMapAssetId.value ? '已关联地图资产' : '选择地图资产' },
-  { title: '路线标注', description: '设置起点与巡检点' },
+  { title: '路线标注', description: '设置起点、巡检点与引导点' },
   { title: '参数配置', description: '配置执行参数' },
   { title: '发布校验', description: '检查路线与配置' },
   { title: '发布部署', description: '发布到机器人' },

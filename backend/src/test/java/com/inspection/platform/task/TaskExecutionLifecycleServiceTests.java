@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.inspection.platform.common.ApiException;
+import com.inspection.platform.robot.InspectionPreflight;
 import com.inspection.platform.data.DataCategory;
 import com.inspection.platform.data.DataStoreService;
 import com.inspection.platform.notification.NotificationService;
@@ -42,6 +43,7 @@ import org.mockito.quality.Strictness;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 class TaskExecutionLifecycleServiceTests {
+  @Mock private InspectionPreflight preflight;
   @Mock private TaskExecutionRepository executions;
   @Mock private TaskExecutionControlCommandRepository controlCommands;
   @Mock private RouteRevisionRepository revisions;
@@ -59,7 +61,7 @@ class TaskExecutionLifecycleServiceTests {
     RobotProperties properties = new RobotProperties();
     properties.setMode("bridge");
     service = new TaskExecutionLifecycleService(executions, controlCommands, revisions, deployments, heartbeats, dataStore, new ObjectMapper(), properties, notificationService,
-        org.mockito.Mockito.mock(com.inspection.platform.robot.InspectionPreflight.class));
+        preflight);
     execution = execution(TaskExecutionStatus.CREATED.name());
     revision = revision();
     currentTask = new LinkedHashMap<>(task());
@@ -101,6 +103,26 @@ class TaskExecutionLifecycleServiceTests {
 
     assertEquals("start-request-1", result.get("startRequestId"));
     assertEquals("bridge-command-1", result.get("startCommandId"));
+  }
+
+  @Test
+  void preparationIsNotPermissionToDispatch() {
+    when(deployments.findByRobotIdAndRouteRevisionIdAndStateOrderByCreatedAtDesc("robot-1", "rev-1", "READY_FOR_ROBOT"))
+      .thenReturn(List.of(deployment("a".repeat(64))));
+    var plan = new InspectionPreflight.NavigationPreparation("map_1", "dep-1", false, true, false, "");
+    when(preflight.verify("robot-1", revision, "dep-1")).thenReturn(plan);
+
+    var eligibility = service.eligibility("task-1");
+    assertEquals(false, eligibility.get("remoteImmediateStartEligible"));
+    assertEquals(plan, eligibility.get("navigationPreparation"));
+    assertThrows(ApiException.class, () -> start("pending"));
+    assertEquals(TaskExecutionStatus.CREATED.name(), execution.getStatus());
+    assertNull(execution.getStartCommandId());
+
+    when(preflight.verify("robot-1", revision, "dep-1")).thenReturn(null);
+    assertEquals(true, service.eligibility("task-1").get("remoteImmediateStartEligible"));
+    start("ready");
+    assertEquals(TaskExecutionStatus.STARTING.name(), execution.getStatus());
   }
 
   @Test

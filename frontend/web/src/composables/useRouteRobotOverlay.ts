@@ -15,6 +15,7 @@ export type RobotPose = Pick<NonNullable<LiveState['pose']>, 'x' | 'y' | 'yaw'>
 
 type XY = [number, number]
 export interface PreviewLeg {
+  fixed?: boolean
   name: string
   start: RobotPose | null
   target: RobotPose
@@ -697,6 +698,11 @@ export function useRouteRobotOverlay(
     let segment = ''
     try {
       for (const leg of legs) {
+        if (leg.fixed && leg.start) {
+          result.segments.push([[leg.start.x, leg.start.y], [leg.target.x, leg.target.y]])
+          result.lengthM += Math.hypot(leg.target.x - leg.start.x, leg.target.y - leg.start.y)
+          continue
+        }
         segment = leg.name
         previewMessage.value = '正在规划 ' + segment
         const state = status.value!

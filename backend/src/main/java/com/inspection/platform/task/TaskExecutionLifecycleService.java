@@ -155,6 +155,8 @@ public class TaskExecutionLifecycleService {
     if (context != null) {
       result.put("deploymentId", context.deployment().getId());
       result.put("executorRouteId", context.executorRouteId());
+      result.put("returnToStart", context.returnToStart());
+      if (context.preparation() != null) result.put("navigationPreparation", context.preparation());
     }
     return result;
   }
@@ -356,6 +358,11 @@ public class TaskExecutionLifecycleService {
   }
 
   private StartContext requireStartContext(String taskId, TaskExecutionEntity execution, TaskStartMode startMode) {
+    return requireStartContext(taskId, execution, startMode, false);
+  }
+
+  private StartContext requireStartContext(String taskId, TaskExecutionEntity execution, TaskStartMode startMode,
+      boolean planning) {
     if (!robotProperties.isBridgeMode()) throw ApiException.conflict("当前环境未启用 Bridge 执行模式");
     Map<String, Object> task = dataStore.get(DataCategory.TASK, taskId);
     if (!equals(task.get("routeRevisionId"), execution.getRouteRevisionId()) || !equals(task.get("robotId"), execution.getRobotId())
@@ -405,8 +412,9 @@ public class TaskExecutionLifecycleService {
       .anyMatch(item -> !Objects.equals(item.getExecutionId(), execution.getExecutionId()));
     if (occupied) throw ApiException.conflict("机器人已有冲突的活动执行");
     RouteDeploymentEntity deployment = matchingReadyDeployment(execution, revision);
-    preflight.verify(execution.getRobotId(), revision, deployment.getId());
-    return new StartContext(deployment, executorRouteId(revision));
+    var preparation = preflight.verify(execution.getRobotId(), revision, deployment.getId());
+    if (preparation != null && !planning) throw ApiException.conflict("请先完成导航准备和定位复核");
+    return startContext(deployment, revision, preparation);
   }
 
   private RouteDeploymentEntity matchingReadyDeployment(TaskExecutionEntity execution, RouteRevisionEntity revision) {
@@ -436,16 +444,20 @@ public class TaskExecutionLifecycleService {
     } catch (Exception ignored) { return false; }
   }
 
-  private String executorRouteId(RouteRevisionEntity revision) {
+  private StartContext startContext(RouteDeploymentEntity deployment, RouteRevisionEntity revision,
+      InspectionPreflight.NavigationPreparation preparation) {
     try {
       Map<String, Object> document = objectMapper.readValue(revision.getExecutorJson(), new TypeReference<Map<String, Object>>() {});
       String activeRouteId = text(document.get("active_route_id"));
       if (!nonBlank(activeRouteId)) throw ApiException.conflict("路线修订缺少 active_route_id，不能启动");
       Object routes = document.get("routes");
-      if (!(routes instanceof List<?> values) || values.stream().noneMatch(value -> value instanceof Map<?, ?> route && activeRouteId.equals(text(route.get("id"))))) {
-        throw ApiException.conflict("路线修订的 active_route_id 未指向有效路线");
+      if (routes instanceof List<?> values) {
+        for (var value : values) {
+          if (value instanceof Map<?, ?> route && activeRouteId.equals(text(route.get("id"))))
+            return new StartContext(deployment, activeRouteId, preparation, Boolean.TRUE.equals(route.get("return_to_start")));
+        }
       }
-      return activeRouteId;
+      throw ApiException.conflict("路线修订的 active_route_id 未指向有效路线");
     } catch (ApiException ex) { throw ex; }
     catch (Exception ex) { throw ApiException.conflict("路线修订执行内容无效，不能启动"); }
   }
@@ -612,7 +624,9 @@ public class TaskExecutionLifecycleService {
       return new ModeEligibility(false, "执行已不处于 CREATED 或 START_FAILED 状态", null);
     }
     try {
-      return new ModeEligibility(true, null, requireStartContext(taskId, execution, startMode));
+      var context = requireStartContext(taskId, execution, startMode, startMode == TaskStartMode.REMOTE_IMMEDIATE);
+      return context.preparation() == null ? new ModeEligibility(true, null, context)
+          : new ModeEligibility(false, "可自动准备导航和定位，复核通过后启动巡检", context);
     } catch (ApiException ex) {
       return new ModeEligibility(false, ex.getMessage(), null);
     }
@@ -621,7 +635,8 @@ public class TaskExecutionLifecycleService {
     try { return TaskStartMode.valueOf(value); } catch (Exception ignored) { return TaskStartMode.REMOTE_IMMEDIATE; }
   }
 
-  private record StartContext(RouteDeploymentEntity deployment, String executorRouteId) {}
+  private record StartContext(RouteDeploymentEntity deployment, String executorRouteId,
+      InspectionPreflight.NavigationPreparation preparation, boolean returnToStart) {}
   private record ModeEligibility(boolean eligible, String reason, StartContext context) {}
   public record StartCommand(String taskId, String executionId, String robotId, String deploymentId, String executorRouteId,
       String requestId, TaskStartMode startMode) {
