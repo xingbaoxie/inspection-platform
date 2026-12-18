@@ -3,7 +3,7 @@ import cv2
 import numpy as np
 
 ROI = (120, 110, 400, 290)
-DIRECTORY = Path(__file__).parent / "B2_samples"
+DIRECTORY = Path(__file__).parent / "samples"
 
 
 def generate():

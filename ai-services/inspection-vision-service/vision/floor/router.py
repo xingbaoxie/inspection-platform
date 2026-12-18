@@ -1,5 +1,3 @@
-"""Photo tests for the demo indicator and the printed 0–100 bottle scale."""
-import base64
 import json
 from pathlib import Path
 
@@ -7,38 +5,17 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, Form, HTTPException, UploadFile
 
-if __package__:
-    from .floor_water import inspect
-else:
-    from floor_water import inspect
+from ..images import decode, result
+from .b2_samples import ROI, simulation_reference
+from .floor_water import inspect
 
-cv2.setNumThreads(1)
 router = APIRouter()
-
-
-def decode(image):
-    payload = image.file.read(10 * 1024 * 1024 + 1)
-    if not payload or len(payload) > 10 * 1024 * 1024:
-        raise HTTPException(400, "请选择 10 MB 以内的图片")
-    frame = cv2.imdecode(np.frombuffer(payload, np.uint8), cv2.IMREAD_COLOR)
-    if frame is None or min(frame.shape[:2]) < 100:
-        raise HTTPException(422, "图片无法解码或尺寸过小")
-    return frame
-
-
-def result(frame, message, **fields):
-    jpg = cv2.imencode(".jpg", frame)[1]
-    return dict(message=message, annotated_jpeg_base64=base64.b64encode(jpg).decode(), **fields)
 
 
 @router.post("/v1/floor/read")
 def read_floor(image: UploadFile, attempt: int = Form(1, ge=1, le=2)):
     directory = Path(__file__).parent
     frame = decode(image)
-    if __package__:
-        from .b2_samples import simulation_reference, ROI
-    else:
-        from b2_samples import simulation_reference, ROI
     sample = simulation_reference(frame)
     if sample is not None:
         data, preview = inspect(frame, sample, ROI, .025, attempt)

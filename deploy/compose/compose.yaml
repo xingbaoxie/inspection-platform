@@ -6,6 +6,42 @@ x-default: &base
     driver: json-file
     options: { max-size: "20m", max-file: "5" }
 services:
+  vision:
+    <<: *base
+    image: ${VISION_IMAGE:-inspection-vision:20261218-modular}
+    cpus: 4
+    mem_limit: 4g
+    environment:
+      GAUGE_DEVICE: cuda:0
+      CUDA_VISIBLE_DEVICES: "0"
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["0"]
+              capabilities: [gpu]
+    networks: [app]
+    ports:
+      - "192.168.50.186:18093:18093"
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    healthcheck:
+      test:
+        - CMD
+        - /usr/bin/python3
+        - -c
+        - >-
+          import json,urllib.request as u;
+          d=json.load(u.urlopen('http://127.0.0.1:18093/health',timeout=4));
+          raise SystemExit(0 if d.get('gauge_device')=='cuda:0' else 1)
+      interval: 15s
+      timeout: 6s
+      start_period: 90s
+      retries: 4
+
   mysql:
     <<: *base
     image: mysql:8.4

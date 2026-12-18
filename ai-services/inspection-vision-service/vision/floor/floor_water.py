@@ -118,16 +118,3 @@ def calibrate(dry_results, wet_results):
     if wet_min <= dry_max or not 0 < (dry_max+wet_min)/2 < .5:
         raise ValueError("干湿样本无法可靠分离，请调整机位或光照")
     return (dry_max+wet_min)/2
-
-
-def run_checkpoint(capture, detect, publisher, task_id):
-    """Call once per B2 visit with a ROS2 SayText publisher and a fresh-frame callback."""
-    for attempt in (1, 2):
-        response = detect(capture(), attempt)
-        if response["action"] != "retry":
-            break
-    if response["alarm"]:
-        from ylhb_interfaces.msg import SayText
-        publisher.publish(SayText(task_id=task_id, text="B 房间发现疑似漏水",
-                                  priority=5, interrupt=False))
-    return response
